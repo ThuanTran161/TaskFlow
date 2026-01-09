@@ -117,6 +117,11 @@ public final class Jobs {
     private static final long serialVersionUID = 1L;
   }
 
+  /** Explicit signal from a handler that its dependency is saturated. Uses normal retry limits. */
+  public static final class DownstreamOverloaded extends Exception {
+    private static final long serialVersionUID = 1L;
+  }
+
   public interface Client {
     Submission submit(Request request);
 

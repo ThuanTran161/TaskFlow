@@ -171,7 +171,6 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
     String op = args[1], q = Jobs.name(args[2]), id = args[3];
     String stream = prefix + "stream:" + q, job = prefix + "jobs:" + id;
     String mapping = op.equals("submit") ? args[8] : null;
-    if (op.equals("finish") || op.equals("start")) mapping = db.hget(job, "dedupe");
     if (mapping != null && !mapping.isEmpty() && !mapping.startsWith(prefix + "dedupe:"))
       throw new IllegalStateException("Invalid mapping");
     String worker = op.equals("heartbeat") ? Jobs.name(args[4]) : "";
@@ -201,6 +200,24 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
     }
     args[0] = region;
     String[] declared = keys.toArray(String[]::new);
+    String result = eval(declared, args);
+    // A keyed terminal write must declare its mapping in the namespace slot. The first
+    // pass returns the key before mutation, so the second pass rechecks the grant.
+    if ((op.equals("finish") || op.equals("start"))
+        && result != null
+        && result.startsWith("MAP:")) {
+      String required = result.substring(4);
+      if (!required.startsWith(prefix + "dedupe:"))
+        throw new IllegalStateException("Invalid dedupe mapping");
+      declared[5] = required;
+      result = eval(declared, args);
+      if (result != null && result.startsWith("MAP:"))
+        throw new IllegalStateException("Dedupe mapping changed");
+    }
+    return result;
+  }
+
+  private String eval(String[] declared, String[] args) {
     try {
       return db.evalsha(scriptDigest, ScriptOutputType.VALUE, declared, args);
     } catch (RedisNoScriptException coldCache) {
@@ -535,6 +552,21 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
 
   public void heartbeat(String q, String worker, int active) {
     run(prefix, "heartbeat", q, "", worker, "" + active);
+  }
+
+  public void heartbeat(
+      String q, String worker, int active, int minimum, int current, int maximum, String reason) {
+    run(
+        prefix,
+        "heartbeat",
+        q,
+        "",
+        worker,
+        "" + active,
+        "" + minimum,
+        "" + current,
+        "" + maximum,
+        Jobs.name(reason));
   }
 
   public int promote(String q) {

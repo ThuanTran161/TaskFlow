@@ -187,6 +187,11 @@ if op=='claim' then
 end
 if op=='heartbeat' then
  call('HSET',workerKey,'workerId',ARGV[5],'queue',q,'heartbeat',now,'active',ARGV[6],'region',active)
+ if ARGV[7] then
+   call('HSET',workerKey,'minCapacity',ARGV[7],'capacity',ARGV[8],'maxCapacity',ARGV[9],'lastAdjustment',ARGV[10])
+ else
+   call('HDEL',workerKey,'minCapacity','capacity','maxCapacity','lastAdjustment')
+ end
  call('EXPIRE',workerKey,60)
  call('ZADD',workers,now,ARGV[5])
  call('ZREMRANGEBYSCORE',workers,'-inf',now-60000)
@@ -258,6 +263,10 @@ if op=='finish' or exhausted then
    schedule('RETRY_WAIT',tonumber(ARGV[10]))
    call('HSET',job,'lastError',reason)
  else
+   -- Neither finish nor an exhausted claim has changed job data at this point.
+   -- Resolve the optional key only on a terminal write and always declare it in KEYS.
+   local required=get('dedupe')
+   if required and required~=mapping then return 'MAP:'..required end
    local final=outcome=='SUCCEEDED' and 'SUCCEEDED' or 'FAILED'
    if final=='FAILED' and ARGV[11]~='false' then
      final='DEAD_LETTER'
@@ -266,7 +275,7 @@ if op=='finish' or exhausted then
    end
    call('HSET',job,'status',final,'completedAt',now,'lastError',reason)
    local ttl=final=='SUCCEEDED' and tonumber(ARGV[12]) or tonumber(ARGV[13])
-   if get('dedupe')==mapping then
+   if required==mapping then
      call('PEXPIRE',mapping,tonumber(ARGV[14]))
      ttl=math.max(ttl,tonumber(ARGV[14]))
    end

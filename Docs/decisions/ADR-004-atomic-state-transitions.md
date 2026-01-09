@@ -14,6 +14,8 @@ Client-side optimistic transactions add retry round trips under contention. A si
 
 Expose business operations through storage ports. Check key types, state, identifiers and authority before mutation. Perform the related updates and ACK together using section 7.5. Retain entry ID and version for reconciliation.
 
+Start and finish no longer fetch a deduplication key unconditionally. If a terminal transition needs to expire a mapping, Lua returns its key before any mutation. The caller validates the namespace, declares the key in the same Redis Cluster slot and runs the operation once more. The second invocation revalidates ownership, version and lease before writing. A stale owner cannot commit using a prior lookup. Unkeyed jobs, regular starts and retry scheduling avoid that extra round trip.
+
 ## Consequences
 
 Runtime script errors can leave partial writes. Bound batches, surface inconsistencies and reconcile ambiguous replies before retrying. Revisit key placement before Redis Cluster support.

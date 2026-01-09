@@ -4,6 +4,7 @@ import io.github.thuantran161.taskflow.core.*;
 import io.github.thuantran161.taskflow.core.Jobs.*;
 import io.github.thuantran161.taskflow.redis.JobTracing;
 import io.github.thuantran161.taskflow.redis.RedisStore;
+import io.github.thuantran161.taskflow.worker.Admission.Reason;
 import io.lettuce.core.RedisException;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -13,9 +14,37 @@ import org.slf4j.LoggerFactory;
 public final class Worker implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(Worker.class);
 
-  public record Options(int capacity, boolean virtual, long timeout, long grace, long lease) {
+  public record Options(
+      int capacity,
+      boolean virtual,
+      long timeout,
+      long grace,
+      long lease,
+      boolean adaptive,
+      int minimum) {
+    public Options(int capacity, boolean virtual, long timeout, long grace, long lease) {
+      this(
+          capacity,
+          virtual,
+          timeout,
+          grace,
+          lease,
+          adaptiveEnabled(),
+          Integer.parseInt(System.getenv().getOrDefault("TASKFLOW_MIN_CONCURRENCY", "1")));
+    }
+
+    private static boolean adaptiveEnabled() {
+      return switch (System.getenv().getOrDefault("TASKFLOW_ADAPTIVE", "true")) {
+        case "true" -> true;
+        case "false" -> false;
+        default -> throw new IllegalArgumentException("TASKFLOW_ADAPTIVE must be true or false");
+      };
+    }
+
     public Options {
       if (capacity < 1
+          || minimum < 1
+          || minimum > capacity
           || capacity > 1024
           || timeout < 50
           || timeout > 86400000
@@ -58,8 +87,11 @@ public final class Worker implements AutoCloseable {
 
   private final ScheduledThreadPoolExecutor deadlines = timer("deadline", 1);
   private final ScheduledThreadPoolExecutor maintenance = timer("heartbeat", 1);
+  private final ScheduledThreadPoolExecutor controller = timer("admission", 1);
   private final ScheduledThreadPoolExecutor renewals;
-  private final boolean adaptive;
+  private final int minimum;
+  private final java.util.concurrent.atomic.AtomicInteger running =
+      new java.util.concurrent.atomic.AtomicInteger();
   private final AtomicBoolean stopping = new AtomicBoolean();
   private volatile boolean forced;
   private volatile Thread poller;
@@ -74,14 +106,11 @@ public final class Worker implements AutoCloseable {
     this.tasks = tasks;
     this.queue = Jobs.name(queue);
     this.options = options;
-    slots = new Admission(options.capacity);
+    minimum = options.adaptive ? options.minimum : options.capacity;
+    slots = new Admission(minimum, options.capacity);
     store.telemetry.capacity.set(options.capacity);
-    adaptive =
-        switch (System.getenv().getOrDefault("TASKFLOW_ADAPTIVE", "false")) {
-          case "true" -> true;
-          case "false" -> false;
-          default -> throw new IllegalArgumentException("Invalid TASKFLOW_ADAPTIVE");
-        };
+    store.telemetry.ceiling.set(options.capacity);
+    store.telemetry.floor.set(minimum);
     renewals = timer("renew", Math.min(16, options.capacity));
     executor =
         options.virtual
@@ -93,6 +122,16 @@ public final class Worker implements AutoCloseable {
 
   public void execute(Lease lease) {
     JobTracing.consume(lease, () -> handle(lease));
+  }
+
+  public int currentCapacity() {
+    return slots.decision().limit();
+  }
+
+  private void observeRedis(long start) {
+    if (System.nanoTime() - start
+        >= TimeUnit.MILLISECONDS.toNanos(Math.min(500, options.lease / 3)))
+      slots.congested(Reason.REDIS);
   }
 
   private void handle(Lease lease) {
@@ -114,18 +153,26 @@ public final class Worker implements AutoCloseable {
           };
     } catch (Exception failure) {
       outcome = "RETRY";
-      error = "handler_failure";
+      if (failure instanceof DownstreamOverloaded) {
+        slots.congested(Reason.DOWNSTREAM);
+        error = "downstream_overloaded";
+      } else error = "handler_failure";
       delay = retry.delay(lease.context().attempt(), Math.random());
     }
-    if (!forced && !Thread.currentThread().isInterrupted())
-      JobTracing.result(store.finish(lease, outcome, error, delay) ? outcome : "STALE");
-    else JobTracing.result("INTERRUPTED");
+    if (!forced && !Thread.currentThread().isInterrupted()) {
+      long before = System.nanoTime();
+      boolean accepted = store.finish(lease, outcome, error, delay);
+      observeRedis(before);
+      JobTracing.result(accepted ? outcome : "STALE");
+    } else JobTracing.result("INTERRUPTED");
   }
 
   private void dispatch(Delivery delivery) {
     try {
       if (forced) return;
+      long grantStart = System.nanoTime();
       var l = store.start(delivery, options.lease, options.timeout);
+      observeRedis(grantStart);
       if (l == null || forced) return;
       var thread = Thread.currentThread();
       var live = new AtomicBoolean(true);
@@ -135,7 +182,7 @@ public final class Worker implements AutoCloseable {
                 synchronized (live) {
                   if (live.get()) {
                     thread.interrupt();
-                    slots.congested();
+                    slots.congested(Reason.TIMEOUT);
                     store.telemetry.count("execution_timeouts");
                   }
                 }
@@ -153,16 +200,16 @@ public final class Worker implements AutoCloseable {
                     synchronized (live) {
                       if (live.get()) {
                         thread.interrupt();
-                        slots.congested();
+                        slots.congested(Reason.REDIS);
                       }
                     }
                   }
                 } catch (RedisException unavailable) {
-                  slots.congested();
+                  slots.congested(Reason.REDIS);
                   LOG.warn("Lease renewal unavailable for {}", l.context().jobId());
                 } finally {
                   long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
-                  if (elapsed >= period) slots.congested();
+                  observeRedis(before);
                   store.telemetry.duration("lease_renew", elapsed);
                 }
               },
@@ -170,10 +217,12 @@ public final class Worker implements AutoCloseable {
               period,
               TimeUnit.MILLISECONDS);
       long start = System.nanoTime();
+      slots.running(running.incrementAndGet());
       store.telemetry.active.incrementAndGet();
       try {
         if (!forced && !thread.isInterrupted()) execute(l);
       } finally {
+        running.decrementAndGet();
         store.telemetry.active.decrementAndGet();
         store.telemetry.duration(
             "job_execution", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
@@ -184,6 +233,7 @@ public final class Worker implements AutoCloseable {
         renewal.cancel(false);
       }
     } catch (RuntimeException failure) {
+      if (failure instanceof RedisException) slots.congested(Reason.REDIS);
       LOG.warn(
           "Pending delivery {} after {}", delivery.entry(), failure.getClass().getSimpleName());
     } finally {
@@ -206,14 +256,32 @@ public final class Worker implements AutoCloseable {
   }
 
   private void startMaintenance() {
-    if (adaptive) {
-      var cpu =
-          (com.sun.management.OperatingSystemMXBean)
-              java.lang.management.ManagementFactory.getOperatingSystemMXBean();
-      maintenance.scheduleWithFixedDelay(
+    if (minimum < options.capacity) {
+      var bean = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+      controller.scheduleWithFixedDelay(
           () -> {
-            slots.sample(cpu.getCpuLoad(), store.telemetry.active.get());
-            store.telemetry.capacity.set(slots.limit());
+            double load = -1;
+            if (bean instanceof com.sun.management.OperatingSystemMXBean cpu) {
+              try {
+                load = cpu.getProcessCpuLoad();
+              } catch (RuntimeException unavailable) {
+                store.telemetry.count("cpu_sample_failures");
+              }
+            }
+            int previous = currentCapacity();
+            slots.sample(load, running.get());
+            var decision = slots.decision();
+            store.telemetry.capacity.set(decision.limit());
+            if (previous != decision.limit()) {
+              store.telemetry.count(
+                  "capacity_" + decision.reason().name().toLowerCase(java.util.Locale.ROOT));
+              LOG.info(
+                  "Worker {} capacity {} -> {} reason={}",
+                  owner,
+                  previous,
+                  decision.limit(),
+                  decision.reason());
+            }
           },
           1,
           1,
@@ -222,9 +290,18 @@ public final class Worker implements AutoCloseable {
     maintenance.scheduleWithFixedDelay(
         () -> {
           try {
-            store.heartbeat(queue, owner, store.telemetry.active.get());
+            var decision = slots.decision();
+            store.heartbeat(
+                queue,
+                owner,
+                running.get(),
+                minimum,
+                decision.limit(),
+                options.capacity,
+                decision.reason().name());
             store.telemetry.lastBeat = System.currentTimeMillis();
           } catch (RedisException failure) {
+            slots.congested(Reason.REDIS);
             LOG.warn("Heartbeat unavailable");
           }
         },
@@ -242,6 +319,7 @@ public final class Worker implements AutoCloseable {
         reserved = slots.tryAcquire(100, TimeUnit.MILLISECONDS);
         if (!reserved || stopping.get()) continue;
         // Both poll and claim enforce pause and rate atomically in Lua.
+        long readStart = System.nanoTime();
         Delivery recovered = null;
         if (System.nanoTime() - nextClaim >= 0) {
           recovered = store.reclaim(queue, owner, options.lease);
@@ -251,6 +329,7 @@ public final class Worker implements AutoCloseable {
                     + TimeUnit.MILLISECONDS.toNanos(Math.min(1000, options.lease / 2));
         }
         Delivery d = recovered == null ? store.read(queue, owner) : recovered;
+        observeRedis(readStart);
         backoff = 100;
         if (d == null) {
           Thread.sleep(20);
@@ -266,7 +345,7 @@ public final class Worker implements AutoCloseable {
         if (!stopping.get()) throw e;
       } catch (RedisException e) {
         if (stopping.get()) break;
-        slots.congested();
+        slots.congested(Reason.REDIS);
         LOG.warn("Worker read interrupted: {}", e.getClass().getSimpleName());
         try {
           Thread.sleep(backoff);
@@ -305,6 +384,7 @@ public final class Worker implements AutoCloseable {
       deadlines.shutdownNow();
       renewals.shutdownNow();
       maintenance.shutdownNow();
+      controller.shutdownNow();
     }
   }
 }
