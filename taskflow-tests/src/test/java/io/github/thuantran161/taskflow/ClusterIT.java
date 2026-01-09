@@ -99,6 +99,7 @@ class ClusterIT {
           assertEquals(2, second.context().attempt());
           assertTrue(store.finish(second, "SUCCEEDED", "", 0));
           assertEquals(State.SUCCEEDED, store.status(id).status());
+          assertEquals(id, store.submit(req).jobId());
           assertEquals(2, store.history(id).size());
           assertEquals(0, store.stats(q).get("pending").asInt());
         }

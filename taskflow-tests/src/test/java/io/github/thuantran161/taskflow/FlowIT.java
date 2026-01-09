@@ -71,6 +71,85 @@ class FlowIT {
   }
 
   @Test
+  void overloadedDependencyDrainsThenRecoversWithoutDroppingJobs() throws Exception {
+    var queue = "adaptive";
+    var gate = new java.util.concurrent.CountDownLatch(1);
+    var active = new AtomicInteger();
+    var peak = new AtomicInteger();
+    var registry =
+        new TaskRegistry()
+            .register(
+                "send",
+                Integer.class,
+                (value, ctx) -> {
+                  if (value == 0 && ctx.attempt() == 1) throw new DownstreamOverloaded();
+                  peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+                  try {
+                    gate.await();
+                  } finally {
+                    active.decrementAndGet();
+                  }
+                });
+    var request = new Request("send", 0, queue, 3, "overload-key", 0L);
+    String id = store.submit(request).jobId();
+    try (var worker =
+        new Worker(
+            store, registry, queue, new Worker.Options(4, true, 20000, 1000, 5000, true, 2))) {
+      Thread.startVirtualThread(worker::run);
+      try {
+        waitFor(() -> worker.currentCapacity() == 2);
+        assertEquals(State.RETRY_WAIT, store.status(id).status());
+        assertEquals("downstream_overloaded", store.status(id).lastError());
+        for (int i = 1; i <= 8; i++) store.submit(new Request("send", i, queue, 1, null, 0L));
+        waitFor(() -> active.get() == 2);
+        assertEquals(2, store.stats(queue).path("pending").asInt());
+        waitFor(() -> store.promote(queue) == 1);
+        waitFor(() -> active.get() == 4);
+        assertEquals(4, worker.currentCapacity());
+        assertEquals(4, peak.get());
+        waitFor(
+            () ->
+                store.workers().stream()
+                    .anyMatch(
+                        w ->
+                            queue.equals(w.get("queue"))
+                                && "4".equals(w.get("capacity"))
+                                && "2".equals(w.get("minCapacity"))
+                                && "4".equals(w.get("maxCapacity"))
+                                && "RECOVERY".equals(w.get("lastAdjustment"))));
+      } finally {
+        gate.countDown();
+      }
+      waitFor(() -> store.status(id).status() == State.SUCCEEDED);
+      assertEquals(2, store.status(id).attempt());
+      assertEquals(id, store.submit(request).jobId());
+      waitFor(() -> store.stats(queue).path("pending").asInt() == 0);
+      assertEquals(0, store.stats(queue).path("ready").asInt());
+    }
+  }
+
+  @Test
+  void keyedExpiredLastAttemptIsFinalizedOnceAndRetained() throws Exception {
+    String q = "exhausted";
+    var request = new Request("send", 0, q, 1, "lease-key", 0L);
+    var id = store.submit(request).jobId();
+    store.ensureGroup(q);
+    var old = store.start(store.read(q, "owner"), 100, 1000);
+    assertNotNull(old);
+    var takeover = takeOver(q, "next", 150);
+    assertNull(store.start(takeover, 1000, 1000));
+    assertEquals(State.DEAD_LETTER, store.status(id).status());
+    assertEquals(1, store.dead(q).size());
+    assertEquals(1, store.history(id).size());
+    assertFalse(store.finish(old, "SUCCEEDED", "", 0));
+    assertEquals(id, store.submit(request).jobId());
+    var key =
+        redis.execInContainer("redis-cli", "HGET", "it:jobs:" + id, "dedupe").getStdout().strip();
+    assertTrue(
+        Long.parseLong(redis.execInContainer("redis-cli", "TTL", key).getStdout().strip()) > 0);
+  }
+
+  @Test
   void deadlinesAreIndependentOfBlockedRedisRenewals() throws Exception {
     var entered = new java.util.concurrent.CountDownLatch(3);
     var interrupts = new java.util.concurrent.CountDownLatch(3);
@@ -90,12 +169,14 @@ class FlowIT {
                 });
     String q = "isolated";
     for (int i = 0; i < 3; i++) store.submit(new Request("slow", i, q, 2, null, 0L));
-    try (var worker = new Worker(store, tasks, q, new Worker.Options(3, true, 1100, 200, 1500))) {
+    try (var worker =
+        new Worker(store, tasks, q, new Worker.Options(3, true, 1100, 200, 1500, true, 1))) {
       Thread.startVirtualThread(worker::run);
       assertTrue(entered.await(4, java.util.concurrent.TimeUnit.SECONDS));
       assertEquals(
           0, redis.execInContainer("redis-cli", "CLIENT", "PAUSE", "2400", "ALL").getExitCode());
       assertTrue(interrupts.await(1700, java.util.concurrent.TimeUnit.MILLISECONDS));
+      waitFor(() -> worker.currentCapacity() == 1);
     }
     assertTrue(store.healthy());
   }
