@@ -26,11 +26,18 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
     <redis.image>redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe</redis.image>
-    <junit.version>5.13.4</junit.version>
+
   </properties>
 
   <dependencyManagement>
     <dependencies>
+      <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>3.5.16</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
       <dependency>
         <groupId>io.github.thuantran161.taskflow</groupId>
         <artifactId>taskflow-core</artifactId>
@@ -66,11 +73,7 @@
         <artifactId>taskflow-examples</artifactId>
         <version>${project.version}</version>
       </dependency>
-      <dependency>
-        <groupId>org.junit.jupiter</groupId>
-        <artifactId>junit-jupiter</artifactId>
-        <version>${junit.version}</version>
-      </dependency>
+
     </dependencies>
   </dependencyManagement>
 
