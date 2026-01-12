@@ -100,3 +100,71 @@ The primary product is a distributed background job framework for Java. The stan
 
 The JUnit fixture in section 12.5 is an optional tool for teams testing handler redelivery. Add taskflow-tests only in test scope when needed. Core, SDK, API, worker and scheduler must function fully without the fixture. Internal reliability tests remain mandatory. Make no novelty or performance claims without comparative data.
 
+## 2. Technology decisions
+
+Use the following baseline unless a concrete incompatibility is found
+and documented.
+
+  --------------------------------------------------------------------------
+  Area                    Choice                  Notes
+  ----------------------- ----------------------- --------------------------
+  Runtime                 Java 21                 Use a supported LTS JDK
+
+  Build                   Maven multi-module      Pin plugin and dependency
+                                                  versions
+
+  Core concurrency        Java ExecutorService /  Benchmark before choosing
+                          virtual threads where   defaults
+                          suitable
+
+  Redis client            Lettuce                 Use its supported
+                                                  synchronous/asynchronous
+                                                  APIs
+
+  Queue                   Redis Streams +         Primary job delivery
+                          Consumer Groups         mechanism
+
+  Delayed jobs            Redis Sorted Set + Lua  Due jobs are promoted into
+                          scripts                 a Stream
+
+  Job metadata            Redis Hashes            Store state, attempts,
+                                                  timestamps and error
+                                                  summary
+
+  API                     Spring Boot 3.x         Management and submission
+                                                  API only
+
+  Serialization           Jackson JSON            Version payload schema
+                                                  where practical
+
+  Tests                   JUnit 5, Mockito,       Real Redis integration
+                          Testcontainers          tests
+
+  Benchmark               JMH for isolated code;  Do not confuse
+                          custom load harness for microbenchmark and system
+                          end-to-end              benchmark
+
+  Metrics                 Micrometer + Prometheus Avoid high-cardinality
+                          registry                labels
+
+  Local deployment        Docker Compose          Redis, API, workers,
+                                                  Prometheus/Grafana
+                                                  optionally
+
+  Logging                 SLF4J + Logback         Structured logs preferred
+  --------------------------------------------------------------------------
+
+Do not add libraries without explaining why they are needed.
+
+### 2.1 Java version constraints
+
+-   Target Java 21.
+-   Virtual threads are available as a finalized feature in Java 21.
+-   Do not assume virtual threads automatically improve CPU-bound work.
+-   Use bounded concurrency for resource-heavy tasks.
+-   Avoid creating an unbounded number of expensive downstream
+    operations.
+-   Document any preview feature use; preferably avoid preview features.
+
+------------------------------------------------------------------------
+
