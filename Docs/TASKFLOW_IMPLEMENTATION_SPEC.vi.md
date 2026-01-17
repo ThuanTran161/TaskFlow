@@ -39,3 +39,27 @@ Sản phẩm chính là framework xử lý job nền phân tán cho Java. Luồn
 
 Bộ JUnit ở mục 12.5 là tiện ích bổ sung cho nhóm muốn kiểm tra handler khi job bị giao lặp. Chỉ thêm taskflow-tests vào phạm vi test khi cần. Core, SDK, API, worker và scheduler phải hoạt động đầy đủ khi không có tiện ích này. Kiểm thử độ tin cậy nội bộ của framework vẫn bắt buộc. Chỉ kết luận về tính mới hay hiệu năng khi có dữ liệu so sánh.
 
+## 2. Lựa chọn công nghệ
+
+Giữ cấu hình cơ sở dưới đây trừ khi có bằng chứng không tương thích. Ghi lý do khi thay đổi hoặc thêm thư viện.
+
+| Thành phần | Lựa chọn và lưu ý |
+|---|---|
+| Runtime và build | Java 21 LTS, Maven đa module, cố định phiên bản plugin và thư viện |
+| Đồng thời | ExecutorService, đo virtual threads trước khi chọn mặc định |
+| Redis | Lettuce với API đồng bộ hoặc bất đồng bộ được hỗ trợ |
+| Giao việc | Redis Streams và Consumer Groups |
+| Trì hoãn | Sorted Set và Lua chuyển job đến hạn vào Stream |
+| Metadata | Redis Hash cho trạng thái, lượt chạy, thời gian và tóm tắt lỗi |
+| HTTP | Spring Boot 3.x cho API quản trị và gửi job |
+| Dữ liệu | Jackson JSON, quản lý phiên bản schema khi phù hợp |
+| Kiểm thử | JUnit 5, Mockito, Testcontainers và Redis thật |
+| Đo hiệu năng | JMH cho mã cô lập, công cụ riêng cho toàn hệ thống |
+| Giám sát | Micrometer, Prometheus, giới hạn số tổ hợp nhãn |
+| Chạy cục bộ | Docker Compose cho Redis, API, worker, scheduler và tùy chọn Prometheus/Grafana |
+| Nhật ký | SLF4J và Logback, ưu tiên log có cấu trúc |
+
+### 2.1 Ràng buộc Java
+
+Java 21 hỗ trợ chính thức virtual threads. Không mặc định chúng tăng tốc tác vụ nặng CPU. Giới hạn số tác vụ dùng nhiều tài nguyên và số lời gọi đồng thời tới dịch vụ đích. Tránh tính năng preview hoặc ghi rõ khi sử dụng.
+
