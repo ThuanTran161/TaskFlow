@@ -168,3 +168,71 @@ Do not add libraries without explaining why they are needed.
 
 ------------------------------------------------------------------------
 
+## 3. High-level architecture
+
+``` text
+              Java producer       External producer
+                   |                      |
+               Java SDK               REST API
+                   +----------+-----------+
+                              |
+                    JobSubmissionService
+                     Core storage ports
+                       Redis adapter
+                            |
+              +-------------v--------------+
+              |            Redis           |
+              |                            |
+              |  Streams: ready jobs       |
+              |  Sorted Set: delayed jobs  |
+              |  Hashes: job metadata      |
+              |  Hash/Set: idempotency     |
+              |  Consumer Groups: workers  |
+              +-------------+--------------+
+                            |
+                  Worker processes (N)
+                 /          |           \
+           Worker A     Worker B     Worker C
+              |             |            |
+          Handler       Handler       Handler
+              \             |            /
+                 ACK / retry / fail
+                            |
+                 Job state + metrics
+```
+
+### 3.1 Process model
+
+For the first useful release, support three independently runnable
+roles:
+
+1.  **API process** --- accepts job submissions and exposes job status.
+2.  **Worker process** --- consumes jobs and executes registered
+    handlers.
+3.  **Scheduler process** --- promotes due delayed jobs into the ready
+    Stream.
+
+For local development, these roles may be launched from one application
+with separate commands/profiles, but the architecture must permit
+separate processes.
+
+### 3.2 Core components
+
+-   `TaskFlowClient`: producer-facing SDK.
+-   `TaskFlowServer`: Spring Boot REST API.
+-   `TaskFlowWorker`: worker runtime and handler dispatcher.
+-   `TaskFlowScheduler`: delayed-job promotion loop.
+-   `JobSubmissionService`: shared validation, submission and scheduling
+    for both entry points. Direct SDK use requires trusted Redis access.
+-   `JobRepository`: read-only status and history queries.
+-   `JobExecutionStore`: atomic execution, retry and completion operations.
+-   `DeliverySource`: bounded intake and pending delivery recovery.
+-   `RetryPolicy`: retry decision and delay calculation.
+-   `RecoveryService`: reclaim stale pending jobs.
+-   `MetricsRecorder`: metrics abstraction.
+-   `TaskRegistry`: maps task type names to handler implementations.
+
+The core modules must be usable without Spring Boot.
+
+------------------------------------------------------------------------
+
