@@ -63,3 +63,48 @@ Giữ cấu hình cơ sở dưới đây trừ khi có bằng chứng không tư
 
 Java 21 hỗ trợ chính thức virtual threads. Không mặc định chúng tăng tốc tác vụ nặng CPU. Giới hạn số tác vụ dùng nhiều tài nguyên và số lời gọi đồng thời tới dịch vụ đích. Tránh tính năng preview hoặc ghi rõ khi sử dụng.
 
+## 3. Kiến trúc tổng thể
+
+``` text
+              Java producer       External producer
+                   |                      |
+               Java SDK               REST API
+                   +----------+-----------+
+                              |
+                    JobSubmissionService
+                     Core storage ports
+                       Redis adapter
+                            |
+              +-------------v--------------+
+              |            Redis           |
+              |                            |
+              |  Streams: ready jobs       |
+              |  Sorted Set: delayed jobs  |
+              |  Hashes: job metadata      |
+              |  Hash/Set: idempotency     |
+              |  Consumer Groups: workers  |
+              +-------------+--------------+
+                            |
+                  Worker processes (N)
+                 /          |           \
+           Worker A     Worker B     Worker C
+              |             |            |
+          Handler       Handler       Handler
+              \             |            /
+                 ACK / retry / fail
+                            |
+                 Job state + metrics
+```
+
+### 3.1 Mô hình tiến trình
+
+API nhận và tra cứu job. Worker chạy handler đã đăng ký. Scheduler chuyển job đến hạn sang Stream. Có thể dùng chung ứng dụng và tách bằng lệnh hoặc profile khi phát triển, nhưng cả ba vai trò phải chạy riêng được.
+
+### 3.2 Thành phần
+
+- TaskFlowClient cung cấp SDK. TaskFlowServer cung cấp REST API.
+- JobSubmissionService dùng chung cho kiểm tra dữ liệu, gửi và đặt lịch. SDK trực tiếp cần quyền truy cập Redis đáng tin cậy.
+- TaskFlowWorker điều phối handler. TaskFlowScheduler duyệt job đến hạn.
+- JobRepository chỉ đọc trạng thái và lịch sử. JobExecutionStore thực hiện các thay đổi nguyên tử. DeliverySource giới hạn đầu vào và thu hồi bản ghi đang chờ.
+- RetryPolicy quyết định thử lại và thời gian chờ. RecoveryService thu hồi việc bị bỏ dở. MetricsRecorder ghi chỉ số. TaskRegistry ánh xạ loại tác vụ tới handler.
+
