@@ -236,3 +236,75 @@ The core modules must be usable without Spring Boot.
 
 ------------------------------------------------------------------------
 
+## 4. Suggested repository structure
+
+Use a Maven multi-module repository. Adjust names only if the repository
+already has an established structure.
+
+``` text
+taskflow/
+├── pom.xml
+├── README.md
+├── TASKFLOW_IMPLEMENTATION_SPEC.md
+├── LICENSE
+├── .gitignore
+├── docker-compose.yml
+├── .env.example
+├── Docs/
+│   ├── architecture.md
+│   ├── job-lifecycle.md
+│   ├── delivery-semantics.md
+│   ├── failure-recovery.md
+│   ├── benchmark-plan.md
+│   └── decisions/
+├── taskflow-core/
+│   └── src/main/java/.../{model,handler,policy,exception,port,service}/
+├── taskflow-redis/
+│   └── src/main/java/...
+├── taskflow-sdk/
+│   └── src/main/java/...
+├── taskflow-worker/
+│   └── src/main/java/...
+├── taskflow-server/
+│   └── src/main/java/...
+├── taskflow-scheduler/
+│   └── src/main/java/...
+├── taskflow-examples/
+│   └── src/main/java/...
+└── taskflow-tests/
+    └── src/test/java/...
+```
+
+Suggested dependency direction:
+
+``` text
+consumer -> dependency
+redis -> core
+sdk, server, worker, scheduler -> core, redis
+examples -> sdk, core (worker only for the demo bootstrap)
+tests -> modules under test
+```
+
+Keep dependency direction acyclic. If the exact graph needs adjustment,
+explain it in an architecture decision record.
+
+Keep shared types in core until a separate module has a clear owner.
+Core defines use cases and ports without Spring, Lettuce or Redis command
+types. Runtime entry points wire the adapters. Keep Redis repositories,
+queue access, script loading and configuration in taskflow-redis.
+Define operations at the boundary of a complete state change, for example
+
+```java
+public interface JobExecutionStore {
+    ExecutionLease startExecution(JobDelivery delivery);
+    void complete(ExecutionLease lease);
+    void scheduleRetry(ExecutionLease lease, Instant retryAt, FailureInfo failure);
+    void deadLetter(ExecutionLease lease, FailureInfo failure);
+}
+```
+
+Expose stale ownership and ambiguous write outcomes explicitly to callers.
+Never give handlers a raw ACK operation.
+
+------------------------------------------------------------------------
+
