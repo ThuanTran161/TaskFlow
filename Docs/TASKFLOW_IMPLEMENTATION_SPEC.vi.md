@@ -108,3 +108,64 @@ API nhận và tra cứu job. Worker chạy handler đã đăng ký. Scheduler c
 - JobRepository chỉ đọc trạng thái và lịch sử. JobExecutionStore thực hiện các thay đổi nguyên tử. DeliverySource giới hạn đầu vào và thu hồi bản ghi đang chờ.
 - RetryPolicy quyết định thử lại và thời gian chờ. RecoveryService thu hồi việc bị bỏ dở. MetricsRecorder ghi chỉ số. TaskRegistry ánh xạ loại tác vụ tới handler.
 
+## 4. Cấu trúc mã nguồn
+
+Dùng Maven đa module. Giữ quy ước tên hiện hữu nếu kho đã có cấu trúc.
+
+``` text
+taskflow/
+├── pom.xml
+├── README.md
+├── TASKFLOW_IMPLEMENTATION_SPEC.md
+├── LICENSE
+├── .gitignore
+├── docker-compose.yml
+├── .env.example
+├── Docs/
+│   ├── architecture.md
+│   ├── job-lifecycle.md
+│   ├── delivery-semantics.md
+│   ├── failure-recovery.md
+│   ├── benchmark-plan.md
+│   └── decisions/
+├── taskflow-core/
+│   └── src/main/java/.../{model,handler,policy,exception,port,service}/
+├── taskflow-redis/
+│   └── src/main/java/...
+├── taskflow-sdk/
+│   └── src/main/java/...
+├── taskflow-worker/
+│   └── src/main/java/...
+├── taskflow-server/
+│   └── src/main/java/...
+├── taskflow-scheduler/
+│   └── src/main/java/...
+├── taskflow-examples/
+│   └── src/main/java/...
+└── taskflow-tests/
+    └── src/test/java/...
+```
+
+Chiều phụ thuộc từ module sử dụng tới module được dùng.
+
+``` text
+consumer -> dependency
+redis -> core
+sdk, server, worker, scheduler -> core, redis
+examples -> sdk, core (worker only for the demo bootstrap)
+tests -> modules under test
+```
+
+Tránh vòng phụ thuộc. Ghi ADR khi thay đổi sơ đồ. Đặt kiểu dùng chung trong core đến khi có lý do tách module. Core định nghĩa nghiệp vụ và interface, độc lập với Spring, Lettuce và lệnh Redis. Điểm khởi động kết nối các adapter. Module Redis giữ repository, truy cập queue, nạp script và cấu hình.
+
+```java
+public interface JobExecutionStore {
+    ExecutionLease startExecution(JobDelivery delivery);
+    void complete(ExecutionLease lease);
+    void scheduleRetry(ExecutionLease lease, Instant retryAt, FailureInfo failure);
+    void deadLetter(ExecutionLease lease, FailureInfo failure);
+}
+```
+
+Mỗi phương thức bao trọn một thay đổi nghiệp vụ. Báo rõ trường hợp mất quyền hoặc chưa xác định được kết quả ghi. Không cho handler tự ACK.
+
