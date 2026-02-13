@@ -7,6 +7,11 @@ import java.time.Duration;
 public final class TaskFlowClient implements AutoCloseable, Client {
   private final RedisStore store;
 
+  public static TaskFlowClient open() {
+    return new TaskFlowClient(
+        RedisStore.configuredUri(), System.getenv().getOrDefault("TASKFLOW_NAMESPACE", "taskflow"));
+  }
+
   public TaskFlowClient(String uri, String namespace) {
     store = new RedisStore(uri, namespace);
   }
