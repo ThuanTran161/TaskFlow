@@ -5,9 +5,9 @@ import io.github.thuantran161.taskflow.redis.RedisStore;
 import io.lettuce.core.RedisException;
 import java.util.*;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -43,9 +43,9 @@ public class TaskFlowServer {
 @RequestMapping("/api/v1")
 class JobsController {
   private final RedisStore store;
-  private final com.fasterxml.jackson.databind.ObjectMapper json;
+  private final tools.jackson.databind.ObjectMapper json;
 
-  JobsController(RedisStore store, com.fasterxml.jackson.databind.ObjectMapper json) {
+  JobsController(RedisStore store, tools.jackson.databind.ObjectMapper json) {
     this.store = store;
     this.json = json;
   }
@@ -54,12 +54,12 @@ class JobsController {
     var bytes = body.readNBytes(98305);
     if (bytes.length > 98304)
       throw new org.springframework.web.server.ResponseStatusException(
-          HttpStatus.PAYLOAD_TOO_LARGE);
+          HttpStatus.CONTENT_TOO_LARGE);
     try {
       var request = json.readValue(bytes, Request.class);
       if (request == null) throw new IllegalArgumentException();
       return request;
-    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+    } catch (tools.jackson.core.JacksonException e) {
       throw new IllegalArgumentException("Invalid job");
     }
   }
@@ -84,8 +84,8 @@ class JobsController {
   }
 
   @GetMapping("/queues/{queue}/stats")
-  com.fasterxml.jackson.databind.JsonNode stats(@PathVariable("queue") String queue) {
-    return store.stats(queue);
+  Map<String, Long> stats(@PathVariable("queue") String queue) {
+    return store.queueCounts(queue);
   }
 
   @GetMapping("/jobs/{id}")

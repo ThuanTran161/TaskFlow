@@ -1,6 +1,5 @@
 package io.github.thuantran161.taskflow.server;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import io.github.thuantran161.taskflow.core.Jobs;
 import io.github.thuantran161.taskflow.redis.RedisStore;
 import java.security.Principal;
@@ -28,7 +27,7 @@ class LiveView implements AutoCloseable {
   private long nextSample;
 
   record Snapshot(
-      long observedAt, String queue, JsonNode stats, List<Map<String, String>> workers) {}
+      long observedAt, String queue, Map<String, Long> stats, List<Map<String, String>> workers) {}
 
   LiveView(RedisStore redis, OpsSocket socket, SimpMessagingTemplate stomp) {
     this.redis = redis;
@@ -57,7 +56,7 @@ class LiveView implements AutoCloseable {
   @SubscribeMapping("/snapshot")
   public synchronized Snapshot snapshot() {
     if (cached == null || System.nanoTime() - nextSample >= 0) {
-      var stats = redis.stats(queue);
+      var stats = redis.queueCounts(queue);
       var workers =
           redis.workers().stream().filter(w -> queue.equals(w.get("queue"))).limit(100).toList();
       cached = new Snapshot(System.currentTimeMillis(), queue, stats, workers);

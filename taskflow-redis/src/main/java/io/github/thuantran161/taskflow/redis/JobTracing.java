@@ -6,7 +6,6 @@ import io.opentelemetry.api.trace.*;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.propagation.TextMapGetter;
-import java.util.List;
 import java.util.function.Supplier;
 
 /** Uses the application's SDK or Java agent. Never forward baggage or payloads to Redis. */
@@ -14,15 +13,7 @@ public final class JobTracing {
   private JobTracing() {}
 
   private static final TextMapGetter<String> GETTER =
-      new TextMapGetter<>() {
-        public Iterable<String> keys(String value) {
-          return List.of("traceparent");
-        }
-
-        public String get(String value, String key) {
-          return "traceparent".equals(key) ? value : null;
-        }
-      };
+      (value, key) -> "traceparent".equals(key) ? value : null;
 
   private static Tracer tracer() {
     return GlobalOpenTelemetry.getTracer("io.github.thuantran161.taskflow");

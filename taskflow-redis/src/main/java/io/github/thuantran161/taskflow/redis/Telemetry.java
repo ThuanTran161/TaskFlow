@@ -86,7 +86,7 @@ public final class Telemetry implements AutoCloseable {
   public void serve(RedisStore store, String queue) {
     var port = Integer.parseInt(System.getenv().getOrDefault("TASKFLOW_METRICS_PORT", "0"));
     if (port == 0) return;
-    String bearer = System.getenv("TASKFLOW_METRICS_TOKEN");
+    String bearer = RuntimeSecrets.read("TASKFLOW_METRICS_TOKEN", null);
     boolean demo = "demo".equals(System.getenv("TASKFLOW_AUTH_MODE"));
     if (!demo && (bearer == null || bearer.isBlank() || bearer.length() < 32))
       throw new IllegalArgumentException("Set TASKFLOW_METRICS_TOKEN (32+ characters)");

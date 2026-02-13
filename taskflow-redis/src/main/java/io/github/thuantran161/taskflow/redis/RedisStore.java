@@ -42,8 +42,49 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
 
   public static RedisStore open() {
     return new RedisStore(
-        System.getenv().getOrDefault("TASKFLOW_REDIS_URI", "redis://127.0.0.1:6379"),
-        System.getenv().getOrDefault("TASKFLOW_NAMESPACE", "taskflow"));
+        configuredUri(), System.getenv().getOrDefault("TASKFLOW_NAMESPACE", "taskflow"));
+  }
+
+  public static String configuredUri() {
+    return RuntimeSecrets.read("TASKFLOW_REDIS_URI", "redis://127.0.0.1:6379");
+  }
+
+  private static RedisURI address(String raw, boolean tlsRequired) {
+    RedisURI address;
+    try {
+      var uri = java.net.URI.create(raw.strip());
+      String scheme = uri.getScheme();
+      if (Set.of("redis", "rediss").contains(scheme)) {
+        if (uri.getHost() == null || uri.getPort() == 0 || uri.getPort() > 65535)
+          throw new IllegalArgumentException();
+      } else if (!Set.of("redis-sentinel", "rediss-sentinel").contains(scheme)) {
+        throw new IllegalArgumentException();
+      }
+      address = RedisURI.create(uri);
+    } catch (RuntimeException invalid) {
+      // Parser exceptions can include the entire URI and credentials.
+      throw new IllegalArgumentException("Invalid Redis URI");
+    }
+    if (tlsRequired && !address.isSsl()) throw new IllegalArgumentException("Redis TLS required");
+    if (address.isSsl() && address.getVerifyMode() != SslVerifyMode.FULL)
+      throw new IllegalArgumentException("Redis certificate and hostname verification required");
+    address.setTimeout(Duration.ofSeconds(3));
+    if (!address.getSentinels().isEmpty()) {
+      String password = RuntimeSecrets.read("TASKFLOW_SENTINEL_PASSWORD", null);
+      String user = System.getenv("TASKFLOW_SENTINEL_USER");
+      if (user != null && password == null)
+        throw new IllegalArgumentException("Missing Sentinel password");
+      for (var sentinel : address.getSentinels()) {
+        sentinel.applySsl(address);
+        if (password != null) {
+          sentinel.applyAuthentication(
+              RedisURI.Builder.redis(sentinel.getHost())
+                  .withAuthentication(user == null ? "default" : user, password)
+                  .build());
+        }
+      }
+    }
+    return address;
   }
 
   public RedisStore(String uri, String namespace) {
@@ -103,30 +144,44 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
     } catch (IOException e) {
       throw new IllegalArgumentException("Invalid task timeouts", e);
     }
+    String ca = System.getenv("TASKFLOW_REDIS_CA_FILE");
+    boolean required =
+        switch (System.getenv().getOrDefault("TASKFLOW_REDIS_REQUIRE_TLS", "false")) {
+          case "true" -> true;
+          case "false" -> ca != null;
+          default -> throw new IllegalArgumentException("Invalid TASKFLOW_REDIS_REQUIRE_TLS");
+        };
+    var ssl = SslOptions.builder();
+    if (ca != null) ssl.trustManager(new File(ca));
+    // Commas delimit Sentinel endpoints within a single URI, or separate Cluster seed URIs.
     var seeds =
-        Arrays.stream(uri.split(",", -1))
-            .map(
-                s -> {
-                  var address = RedisURI.create(s.strip());
-                  address.setTimeout(Duration.ofSeconds(3));
-                  return address;
-                })
+        Arrays.stream(cluster ? uri.split(",", -1) : new String[] {uri})
+            .map(s -> address(s, required))
             .toList();
+    if (seeds.stream().map(RedisURI::isSsl).distinct().count() > 1)
+      throw new IllegalArgumentException("Mixed Redis transports");
     if (cluster) {
       var c = RedisClusterClient.create(seeds);
       c.setOptions(
           ClusterClientOptions.builder()
+              .sslOptions(ssl.build())
               .requestQueueSize(1024)
               .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
               .topologyRefreshOptions(
                   ClusterTopologyRefreshOptions.builder()
-                      .enableAllAdaptiveRefreshTriggers()
                       .enablePeriodicRefresh(Duration.ofSeconds(30))
                       .build())
               .build());
       client = c;
       try {
         var link = c.connect();
+        // Lettuce opens slot connections lazily. With REJECT_COMMANDS a cold route
+        // can reject even the first valid write. Connect to this namespace's owner
+        // up front without buffering or retrying mutations during an outage.
+        var owner = link.getPartitions().getPartitionBySlot(SlotHash.getSlot(prefix));
+        if (owner == null) throw new RedisException("No primary for namespace");
+        var target = owner.getUri();
+        link.getConnection(target.getHost(), target.getPort());
         connection = link;
         db = link.sync();
       } catch (RuntimeException e) {
@@ -138,6 +193,7 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
       var c = RedisClient.create(seeds.getFirst());
       c.setOptions(
           ClientOptions.builder()
+              .sslOptions(ssl.build())
               .requestQueueSize(1024)
               .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
               .build());
@@ -581,6 +637,15 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
         .toList();
   }
 
+  /** Transport-independent snapshot for HTTP, SSE and STOMP clients. */
+  public Map<String, Long> queueCounts(String q) {
+    var counts = new LinkedHashMap<String, Long>();
+    stats(q)
+        .properties()
+        .forEach(entry -> counts.put(entry.getKey(), entry.getValue().longValue()));
+    return Collections.unmodifiableMap(counts);
+  }
+
   public JsonNode stats(String q) {
     try {
       return JSON.readTree(run(prefix, "stats", Jobs.name(q), ""));
@@ -590,7 +655,7 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public List<Map<String, String>> workers() {
-    var ids = db.zrevrange(prefix + "workers", 0, 999);
+    var ids = db.zrange(prefix + "workers", ZRange.byIndex(0, 999).rev());
     var result = new ArrayList<Map<String, String>>();
     // Keep script work bounded and explicitly declare every hash for cluster routing.
     for (int i = 0; i < ids.size(); i += 64) {
