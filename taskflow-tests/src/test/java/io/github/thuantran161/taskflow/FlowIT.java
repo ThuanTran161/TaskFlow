@@ -18,6 +18,26 @@ class FlowIT {
    store=new RedisStore("redis://"+redis.getHost()+":"+redis.getMappedPort(6379),"it");
  }
  @AfterAll static void stop(){if(store!=null)store.close();redis.stop();}
+ @Test void dedupeAndReconciliation()throws Exception{
+   var r=new Request("send","text","emails",3,"key",0L);
+   var ids=java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+   try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+     var futures=java.util.stream.IntStream.range(0,100).mapToObj(i->pool.submit(()->ids.add(store.submit(r).jobId()))).toList();
+     for(var f:futures)f.get();
+   }
+   assertEquals(1,ids.size());
+   assertThrows(Conflict.class,()->store.submit(new Request("send","different","emails",3,"key",0L)));
+   store.ensureGroup("emails");
+   var d=store.read("emails","A");
+   assertNull(store.read("emails","B"));
+   var l=store.start(d,5000,5000);
+   assertNull(store.start(d,5000,5000));
+   var stale=new Lease(d,l.type(),l.payload(),new Context(d.jobId(),d.queue(),1,"other",0));
+   assertFalse(store.finish(stale,"FAILED","",0));
+   assertTrue(store.finish(l,"SUCCEEDED","",0));
+   assertTrue(store.finish(l,"SUCCEEDED","",0));
+   assertEquals("0",redis.execInContainer("redis-cli","XPENDING","it:stream:emails","taskflow").getStdout().strip());
+ }
  @Test void immediate(){
    var registry=new TaskRegistry();
    var count=new AtomicInteger();

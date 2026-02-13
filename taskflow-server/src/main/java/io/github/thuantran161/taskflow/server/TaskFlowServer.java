@@ -29,6 +29,9 @@ class JobsController {
  @ExceptionHandler({IllegalArgumentException.class,HttpMessageNotReadableException.class})
  @ResponseStatus(HttpStatus.BAD_REQUEST)
  Map<String,String> invalid(){return Map.of("error","invalid_request");}
+ @ExceptionHandler(Conflict.class)
+ @ResponseStatus(HttpStatus.CONFLICT)
+ Map<String,String> conflict(){return Map.of("error","idempotency_conflict");}
  @ExceptionHandler(NoSuchElementException.class)
  @ResponseStatus(HttpStatus.NOT_FOUND)
  Map<String,String> missing(){return Map.of("error","job_not_found");}
