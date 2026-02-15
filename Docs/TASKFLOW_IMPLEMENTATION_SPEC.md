@@ -308,3 +308,99 @@ Never give handlers a raw ACK operation.
 
 ------------------------------------------------------------------------
 
+## 5. Public developer experience
+
+TaskFlow should be simple for an application developer to use.
+
+### 5.1 Registering a task
+
+Use a typed handler interface in the initial implementation.
+Annotation-based registration may be added later, but do not make
+reflection a requirement for the MVP.
+
+Illustrative API:
+
+``` java
+public interface TaskHandler<T> {
+    TaskResult execute(T payload, TaskContext context) throws Exception;
+}
+```
+
+Example handler:
+
+``` java
+public record EmailPayload(String recipient, String subject, String body) {}
+
+public final class SendEmailHandler implements TaskHandler<EmailPayload> {
+    @Override
+    public TaskResult execute(EmailPayload payload, TaskContext context) {
+        // Demo implementation only. A real email provider is outside the core.
+        return TaskResult.success();
+    }
+}
+```
+
+Register the handler with a stable task type name:
+
+``` java
+TaskRegistry registry = TaskRegistry.builder()
+    .register("email.send", EmailPayload.class, new SendEmailHandler())
+    .build();
+```
+
+### 5.2 Submitting a task
+
+Illustrative API:
+
+``` java
+TaskSubmission submission = taskFlowClient.submit(
+    TaskSubmissionRequest.builder()
+        .taskType("email.send")
+        .payload(new EmailPayload(
+            "user@example.com",
+            "Welcome",
+            "Thanks for registering."
+        ))
+        .queue("default")
+        .maxAttempts(3)
+        .idempotencyKey("welcome-email:user-123")
+        .build()
+);
+
+String jobId = submission.jobId();
+```
+
+Delayed submission:
+
+``` java
+taskFlowClient.schedule(request, Duration.ofMinutes(10));
+```
+
+The public API shown here is a design target, not an instruction to
+implement every overload immediately. Keep the first API small and
+coherent.
+
+### 5.3 Job status
+
+``` java
+JobStatus status = taskFlowClient.getJobStatus(jobId);
+```
+
+Expose at least:
+
+-   job ID;
+-   task type;
+-   queue;
+-   status;
+-   attempt count;
+-   maximum attempts;
+-   created time;
+-   scheduled time, if any;
+-   started time;
+-   completed time;
+-   last error summary.
+
+Do not expose secrets or full sensitive payloads in status responses.
+
+------------------------------------------------------------------------
+
