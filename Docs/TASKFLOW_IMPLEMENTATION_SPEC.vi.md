@@ -169,3 +169,73 @@ public interface JobExecutionStore {
 
 Mỗi phương thức bao trọn một thay đổi nghiệp vụ. Báo rõ trường hợp mất quyền hoặc chưa xác định được kết quả ghi. Không cho handler tự ACK.
 
+## 5. Trải nghiệm lập trình viên
+
+### 5.1 Đăng ký tác vụ
+
+Dùng handler định kiểu. Có thể bổ sung annotation sau, MVP không bắt buộc reflection.
+
+``` java
+public interface TaskHandler<T> {
+    TaskResult execute(T payload, TaskContext context) throws Exception;
+}
+```
+
+Ví dụ minh họa, dịch vụ gửi thư thực tế nằm ngoài core.
+
+``` java
+public record EmailPayload(String recipient, String subject, String body) {}
+
+public final class SendEmailHandler implements TaskHandler<EmailPayload> {
+    @Override
+    public TaskResult execute(EmailPayload payload, TaskContext context) {
+        // Demo implementation only. A real email provider is outside the core.
+        return TaskResult.success();
+    }
+}
+```
+
+Đăng ký bằng tên ổn định và từ chối tên trùng.
+
+``` java
+TaskRegistry registry = TaskRegistry.builder()
+    .register("email.send", EmailPayload.class, new SendEmailHandler())
+    .build();
+```
+
+### 5.2 Gửi tác vụ
+
+``` java
+TaskSubmission submission = taskFlowClient.submit(
+    TaskSubmissionRequest.builder()
+        .taskType("email.send")
+        .payload(new EmailPayload(
+            "user@example.com",
+            "Welcome",
+            "Thanks for registering."
+        ))
+        .queue("default")
+        .maxAttempts(3)
+        .idempotencyKey("welcome-email:user-123")
+        .build()
+);
+
+String jobId = submission.jobId();
+```
+
+Đặt lịch chạy sau 10 phút.
+
+``` java
+taskFlowClient.schedule(request, Duration.ofMinutes(10));
+```
+
+Giữ API ban đầu nhỏ và nhất quán. Các ví dụ minh họa hướng thiết kế, chưa cần đủ mọi overload.
+
+### 5.3 Tra cứu
+
+``` java
+JobStatus status = taskFlowClient.getJobStatus(jobId);
+```
+
+Trả về mã job, loại, queue, trạng thái, số lượt đã dùng và tối đa, thời điểm tạo, hẹn chạy, bắt đầu, hoàn tất và tóm tắt lỗi gần nhất. Ẩn bí mật và nội dung nhạy cảm.
+
