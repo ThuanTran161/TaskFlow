@@ -404,3 +404,87 @@ Do not expose secrets or full sensitive payloads in status responses.
 
 ------------------------------------------------------------------------
 
+## 6. Job model and lifecycle
+
+### 6.1 Job fields
+
+A job should contain:
+
+  Field              Description
+  ------------------ ------------------------------------------
+  `jobId`            Unique identifier
+  `taskType`         Stable handler identifier
+  `payload`          JSON payload
+  `queue`            Logical queue name
+  `workerId`         Current execution owner, if any
+  `executionVersion` Monotonically increasing fencing token per job
+  `leaseExpiresAt`   Redis-time deadline for the current owner
+  `streamEntryId`    Current ready delivery, if any
+  `recoveryCount`    Number of abandoned executions replaced
+  `queuedAt`         Time of the latest promotion or immediate enqueue
+  `originalJobId`    Source job for an administrative replay
+  `status`           Current lifecycle state
+  `attempt`          Current execution attempt
+  `maxAttempts`      Maximum allowed attempts
+  `createdAt`        Creation timestamp
+  `scheduledAt`      Due time for delayed jobs
+  `startedAt`        Latest execution start
+  `completedAt`      Terminal completion time
+  `idempotencyKey`   Optional producer-side deduplication key
+  `lastError`        Sanitized error summary
+  `traceId`          Optional correlation identifier
+
+Store timestamps in UTC. Prefer epoch milliseconds in Redis and ISO-8601
+UTC in API responses.
+
+### 6.2 States
+
+Use these states in the first version.
+
+``` text
+SCHEDULED
+    |
+    v
+QUEUED
+    |
+    v
+RUNNING
+  /   \
+ v     v
+SUCCEEDED  RETRY_WAIT
+              |
+              v
+           QUEUED
+
+RUNNING -> RUNNING (expired lease, replacement execution)
+RUNNING -> FAILED (permanent failure or exhausted budget, DLQ disabled)
+RUNNING -> DEAD_LETTER (same conditions, DLQ enabled by default)
+```
+
+Additional terminal state `CANCELLED` may be added after the core
+lifecycle is stable.
+
+Important: Redis Stream delivery state and TaskFlow business job state
+are related but not identical. A message can be pending in a consumer
+group's Pending Entries List while the job hash says `RUNNING`. Document
+reconciliation behavior.
+
+### 6.3 State transition rules
+
+-   A newly accepted immediate job becomes `QUEUED`.
+-   A delayed job becomes `SCHEDULED`.
+-   A worker claims a job and changes it to `RUNNING`.
+-   Commit success and ACK in one guarded operation.
+-   A retryable failure changes it to `RETRY_WAIT`, schedules a future
+    retry, and ACKs the current Stream entry only after the retry has
+    been durably recorded.
+-   A non-retryable failure or exhausted attempt budget changes it to
+    `FAILED` or `DEAD_LETTER` according to configured policy.
+-   Guard every transition by expected state and delivery identity.
+
+Do not ACK a message before its next state/retry record is safely
+written. Use Lua scripts or another atomic Redis operation for multi-key
+state transitions when required. Account for Redis Cluster key-slot
+constraints if cluster support is ever added; cluster support is not
+part of the MVP.
+
