@@ -239,3 +239,48 @@ JobStatus status = taskFlowClient.getJobStatus(jobId);
 
 Trả về mã job, loại, queue, trạng thái, số lượt đã dùng và tối đa, thời điểm tạo, hẹn chạy, bắt đầu, hoàn tất và tóm tắt lỗi gần nhất. Ẩn bí mật và nội dung nhạy cảm.
 
+## 6. Mô hình và vòng đời job
+
+### 6.1 Trường dữ liệu
+
+| Trường | Ý nghĩa |
+|---|---|
+| jobId, taskType, payload, queue | Định danh duy nhất, tên handler ổn định, JSON và hàng đợi |
+| workerId, executionVersion | Chủ sở hữu hiện hành và số phiên bản tăng theo từng lần cấp quyền |
+| leaseExpiresAt, streamEntryId | Hạn quyền theo giờ Redis và ID bản ghi giao việc |
+| recoveryCount, queuedAt | Số lần thay thế lượt bị bỏ dở và thời điểm vào hàng gần nhất |
+| originalJobId | Job nguồn khi quản trị viên phát lại |
+| status, attempt, maxAttempts | Trạng thái, số lượt đã cấp, giới hạn lượt |
+| createdAt, scheduledAt, startedAt, completedAt | Thời điểm tạo, đến hạn, bắt đầu gần nhất và kết thúc |
+| idempotencyKey, lastError, traceId | Khóa chống trùng tùy chọn, lỗi đã lọc và mã liên kết tùy chọn |
+
+Lưu UTC, ưu tiên epoch mili giây trong Redis và ISO-8601 UTC trong API.
+
+### 6.2 Trạng thái
+
+``` text
+SCHEDULED
+    |
+    v
+QUEUED
+    |
+    v
+RUNNING
+  /   \
+ v     v
+SUCCEEDED  RETRY_WAIT
+              |
+              v
+           QUEUED
+
+RUNNING -> RUNNING (expired lease, replacement execution)
+RUNNING -> FAILED (permanent failure or exhausted budget, DLQ disabled)
+RUNNING -> DEAD_LETTER (same conditions, DLQ enabled by default)
+```
+
+Có thể thêm CANCELLED sau khi vòng đời ổn định. Danh sách PEL của Redis ghi nhận bản tin đang chờ ACK. Trạng thái nghiệp vụ nằm trong Hash. Cần đối chiếu cả hai khi phục hồi.
+
+### 6.3 Quy tắc chuyển trạng thái
+
+Chỉ ACK khi kết quả hoặc lịch thử lại đã được ghi an toàn trong cùng thao tác có kiểm tra điều kiện. Xác thực trạng thái và bản ghi giao việc. Dùng Lua hoặc thao tác nguyên tử tương đương khi thay đổi nhiều khóa. Nếu bổ sung Redis Cluster sau này, xem xét ràng buộc hash slot.
+
