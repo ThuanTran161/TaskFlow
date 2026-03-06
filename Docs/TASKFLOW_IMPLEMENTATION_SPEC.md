@@ -488,3 +488,33 @@ state transitions when required. Account for Redis Cluster key-slot
 constraints if cluster support is ever added; cluster support is not
 part of the MVP.
 
+### 6.4 Transition and attempt contract
+
+| From | To | Required condition |
+|---|---|---|
+| New | QUEUED or SCHEDULED | Atomic accepted submission |
+| SCHEDULED or RETRY_WAIT | QUEUED | Due according to Redis time |
+| QUEUED | RUNNING | Current pending delivery and available attempt |
+| RUNNING | RUNNING | Expired owner replaced with fresh version and attempt |
+| RUNNING | SUCCEEDED | Current owner reports success |
+| RUNNING | RETRY_WAIT | Retryable failure with remaining budget |
+| RUNNING | DEAD_LETTER or FAILED | Permanent failure or exhausted attempts, including expired final execution |
+| QUEUED | DEAD_LETTER or FAILED | Invalid payload or unsupported type detected before start |
+
+All other transitions are forbidden. Terminal states are immutable.
+An unreadable envelope without a usable job ID goes to a quarantine
+DLQ with source entry ID and sanitized reason before ACK.
+
+Start at attempt zero. Increment once when Redis grants an execution,
+including a replacement after expiry. A crash after the grant consumes
+that attempt even if the handler never starts. A crash before the grant
+does not. maxAttempts includes the first grant. Never derive attempts
+from Stream delivery counts. On expiry of the last grant, recovery
+finalizes the failure without invoking the handler again. A lost Redis
+response is an unknown result. Reconcile state before retrying a write,
+without charging another attempt or classifying it as a handler failure.
+Delivery is at least once subject to persistence, availability and the
+attempt budget. Successful handler completion is never guaranteed.
+
+------------------------------------------------------------------------
+
