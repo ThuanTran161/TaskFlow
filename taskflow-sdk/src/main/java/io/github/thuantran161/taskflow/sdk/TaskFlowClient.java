@@ -8,6 +8,9 @@ public final class TaskFlowClient implements AutoCloseable,Client {
  private final RedisStore store;
  public TaskFlowClient(String uri,String namespace){store=new RedisStore(uri,namespace);}
  public Submission submit(Request request){return store.submit(request);}
+ public Submission schedule(Request r,Duration delay){
+   return submit(new Request(r.taskType(),r.payload(),r.queue(),r.maxAttempts(),r.idempotencyKey(),delay.toMillis()));
+ }
  public Status status(String jobId){return store.status(jobId);}
  public void close(){store.close();}
 }

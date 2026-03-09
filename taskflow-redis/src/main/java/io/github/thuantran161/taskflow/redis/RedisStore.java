@@ -41,7 +41,7 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
  public Submission submit(Request r){
    String payload=encode(JSON.convertValue(r.payload(),Object.class));
    if(payload.getBytes(StandardCharsets.UTF_8).length>65536)throw new IllegalArgumentException("Oversize payload");
-   if(r.delayMs()!=0)throw new IllegalArgumentException("Unsupported delay");
+
    String scope=Jobs.name(System.getenv().getOrDefault("TASKFLOW_APPLICATION","default"))+":"+r.queue()+":"+r.taskType();
    String dedupe=r.idempotencyKey()==null?"":prefix+"dedupe:"+hash(scope+":"+r.idempotencyKey());
    String fingerprint=hash(encode(List.of(payload,r.delayMs(),r.maxAttempts())));
@@ -81,7 +81,11 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
  public boolean finish(Lease l,String outcome,String error,long delay){
    var d=l.delivery();
    if(!Set.of("SUCCEEDED","FAILED","RETRY","PERMANENT").contains(outcome))throw new IllegalArgumentException();
-   return run(prefix,"finish",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),outcome,error,""+delay)!=null;
+   return run(prefix,"finish",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),outcome,error,""+delay,System.getenv().getOrDefault("TASKFLOW_DLQ","true"))!=null;
+ }
+ public int promote(String q){return Integer.parseInt(run(prefix,"promote",Jobs.name(q),""));}
+ public List<Map<String,String>> dead(String q){
+    return db.xrevrange(prefix+"dead:"+Jobs.name(q),Range.unbounded(),Limit.from(100)).stream().map(msg->msg.getBody()).toList();
  }
  public void close(){reader.close();connection.close();client.shutdown();}
 }

@@ -38,6 +38,38 @@ class FlowIT {
    assertTrue(store.finish(l,"SUCCEEDED","",0));
    assertEquals("0",redis.execInContainer("redis-cli","XPENDING","it:stream:emails","taskflow").getStdout().strip());
  }
+ @Test void concurrentPromotionRetryAndPoison()throws Exception{
+   String q="scheduled";
+   var id=store.submit(new Request("bad",1,q,2,null,300L)).jobId();
+   store.ensureGroup(q);
+   assertEquals(State.SCHEDULED,store.status(id).status());
+   assertEquals(0,store.promote(q));
+   waitFor(()->!java.time.Instant.now().isBefore(store.status(id).scheduledAt()));
+   try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+     var a=pool.submit(()->store.promote(q));
+     var b=pool.submit(()->store.promote(q));
+     assertEquals(1,a.get()+b.get());
+   }
+   var first=store.start(store.read(q,"A"),5000,5000);
+   assertTrue(store.finish(first,"RETRY","failed",1));
+   assertEquals(State.RETRY_WAIT,store.status(id).status());
+   waitFor(()->store.promote(q)==1);
+   var second=store.start(store.read(q,"B"),5000,5000);
+   assertFalse(store.finish(first,"SUCCEEDED","",0));
+   assertEquals(2,second.context().attempt());
+   assertTrue(store.finish(second,"RETRY","failed",1));
+   assertEquals(State.DEAD_LETTER,store.status(id).status());
+   assertEquals(1,store.dead(q).size());
+   var invalid=store.submit(new Request("unknown",1,q,4,null,0L));
+   new Worker(store,new TaskRegistry(),q).execute(store.start(store.read(q,"C"),5000,5000));
+   assertEquals(State.DEAD_LETTER,store.status(invalid.jobId()).status());
+   assertEquals(2,store.dead(q).size());
+   assertEquals(4000,new RetryPolicy(1000,2,5000,0).delay(3,.5));
+ }
+ static void waitFor(java.util.function.BooleanSupplier condition)throws InterruptedException{
+   long end=System.nanoTime()+java.time.Duration.ofSeconds(10).toNanos();
+   while(!condition.getAsBoolean()){if(System.nanoTime()>end)fail("Condition timed out");Thread.sleep(10);}
+ }
  @Test void immediate(){
    var registry=new TaskRegistry();
    var count=new AtomicInteger();

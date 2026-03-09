@@ -17,6 +17,31 @@ local function enqueue()
  local entry=call('XADD',stream,'*','id',id)
  call('HSET',job,'status','QUEUED','streamEntryId',entry,'queuedAt',now)
 end
+local delayed=p..'delayed:'..q
+local dead=p..'dead:'..q
+check(delayed,'zset')
+check(dead,'stream')
+if op=='promote' then
+ local due=call('ZRANGEBYSCORE',delayed,'-inf',now,'LIMIT',0,64)
+ local moved=0
+ for _,candidate in ipairs(due) do
+   id=candidate
+   job=p..'jobs:'..id
+   local s=get('status')
+   if (s=='SCHEDULED' or s=='RETRY_WAIT') and get('queue')==q and tonumber(get('scheduledAt'))<=now then
+     enqueue()
+     moved=moved+1
+   else
+     call('XADD',dead,'*','jobId',id,'reason','invalid_schedule','failedAt',now)
+   end
+   call('ZREM',delayed,id)
+ end
+ return tostring(moved)
+end
+local function schedule(state,delay)
+ call('HSET',job,'status',state,'scheduledAt',now+delay)
+ call('ZADD',delayed,now+delay,id)
+end
 if op=='submit' then
  local mapping=ARGV[9]
  if mapping~='' then
@@ -34,11 +59,23 @@ if op=='submit' then
    call('HSET',mapping,'job',id,'fingerprint',ARGV[10])
    call('HSET',job,'dedupe',mapping)
  end
- enqueue()
+ if tonumber(ARGV[11])>0 then schedule('SCHEDULED',tonumber(ARGV[11])) else enqueue() end
  return id
 end
 local entry,owner=ARGV[5],ARGV[6]
-if get('streamEntryId')~=entry or get('queue')~=q then return nil end
+local function ack()
+ if call('XACK',stream,group,entry)==1 then call('XDEL',stream,entry) end
+end
+if get('streamEntryId')~=entry or get('queue')~=q then
+ if op=='start' then
+   local pending=call('XPENDING',stream,group,entry,entry,1)
+   if #pending>0 and pending[1][2]==owner then
+     call('XADD',dead,'*','entryId',entry,'reason','invalid_envelope','failedAt',now)
+     ack()
+   end
+ end
+ return nil
+end
 local state=get('status')
 if op=='start' then
  local pending=call('XPENDING',stream,group,entry,entry,1)
@@ -55,9 +92,21 @@ if state~='RUNNING' or get('workerId')~=owner or get('executionVersion')~=ARGV[7
  or tonumber(get('leaseExpiresAt'))<=now then return nil end
 if op=='finish' then
  local outcome=ARGV[8]
- call('HSET',job,'status',outcome,'completedAt',now,'lastError',ARGV[9])
+ local reason=ARGV[9]
+ if outcome=='RETRY' and tonumber(get('attempt'))<tonumber(get('maxAttempts')) then
+   schedule('RETRY_WAIT',tonumber(ARGV[10]))
+   call('HSET',job,'lastError',reason)
+ else
+   local final=outcome=='SUCCEEDED' and 'SUCCEEDED' or 'FAILED'
+   if final=='FAILED' and ARGV[11]~='false' then
+     final='DEAD_LETTER'
+     call('XADD',dead,'*','jobId',id,'queue',q,'taskType',get('taskType'),'traceId',get('traceId'),
+          'reason',reason,'attempt',get('attempt'),'failedAt',now,'payloadRef',job)
+   end
+   call('HSET',job,'status',final,'completedAt',now,'lastError',reason)
+ end
  call('HSET',job,'finalEntry',entry,'finalOwner',owner,'finalOutcome',outcome)
  call('HDEL',job,'workerId','leaseExpiresAt')
- if call('XACK',stream,group,entry)==1 then call('XDEL',stream,entry) end
+ ack()
  return 'OK'
 end

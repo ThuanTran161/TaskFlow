@@ -24,6 +24,9 @@ class JobsController {
  @PostMapping("/jobs")
  @ResponseStatus(HttpStatus.ACCEPTED)
  Submission submit(@RequestBody Request request){return store.submit(request);}
+ @PostMapping("/jobs/scheduled")
+ @ResponseStatus(HttpStatus.ACCEPTED)
+ Submission schedule(@RequestBody Request request){if(request.delayMs()==0)throw new IllegalArgumentException();return store.submit(request);}
  @GetMapping("/jobs/{id}")
  Status status(@PathVariable("id") String id){return store.status(id);}
  @ExceptionHandler({IllegalArgumentException.class,HttpMessageNotReadableException.class})

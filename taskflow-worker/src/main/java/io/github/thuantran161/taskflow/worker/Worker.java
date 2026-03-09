@@ -5,6 +5,7 @@ import io.github.thuantran161.taskflow.core.Jobs.*;
 import io.github.thuantran161.taskflow.redis.RedisStore;
 
 public final class Worker {
+ private final RetryPolicy retry=RetryPolicy.configured();
  private final String owner=Jobs.id();
  private final RedisStore store;
  private final TaskRegistry tasks;
@@ -15,7 +16,9 @@ public final class Worker {
  }
  public void execute(Lease lease){
    try{tasks.invoke(lease,RedisStore.JSON::readValue);}
-   catch(Exception failure){store.finish(lease,"FAILED","handler_failure",0);return;}
+   catch(InterruptedException stop){Thread.currentThread().interrupt();return;}
+   catch(PermanentFailure bad){store.finish(lease,"PERMANENT","invalid_task",0);return;}
+   catch(Exception failure){store.finish(lease,"RETRY","handler_failure",retry.delay(lease.context().attempt(),Math.random()));return;}
    store.finish(lease,"SUCCEEDED","",0);
  }
  public void run(){
