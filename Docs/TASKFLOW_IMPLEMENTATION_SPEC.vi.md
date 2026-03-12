@@ -284,3 +284,20 @@ Có thể thêm CANCELLED sau khi vòng đời ổn định. Danh sách PEL củ
 
 Chỉ ACK khi kết quả hoặc lịch thử lại đã được ghi an toàn trong cùng thao tác có kiểm tra điều kiện. Xác thực trạng thái và bản ghi giao việc. Dùng Lua hoặc thao tác nguyên tử tương đương khi thay đổi nhiều khóa. Nếu bổ sung Redis Cluster sau này, xem xét ràng buộc hash slot.
 
+### 6.4 Bảng chuyển trạng thái và cách đếm lượt
+
+| Từ | Đến | Điều kiện |
+|---|---|---|
+| Mới | QUEUED hoặc SCHEDULED | Chấp nhận nguyên tử, chạy ngay hoặc đặt lịch |
+| SCHEDULED hoặc RETRY_WAIT | QUEUED | Đến hạn theo Redis |
+| QUEUED | RUNNING | Đúng chủ bản ghi pending và còn lượt |
+| RUNNING | RUNNING | Quyền cũ hết hạn, cấp phiên bản và lượt mới |
+| RUNNING | SUCCEEDED | Chủ hiện hành báo thành công |
+| RUNNING | RETRY_WAIT | Có thể thử lại và còn lượt |
+| RUNNING | DEAD_LETTER hoặc FAILED | Lỗi vĩnh viễn hoặc hết lượt, kể cả lượt cuối hết hạn |
+| QUEUED | DEAD_LETTER hoặc FAILED | Payload sai hoặc loại tác vụ không hỗ trợ trước khi chạy |
+
+Bật DLQ mặc định thì dùng DEAD_LETTER, tắt thì dùng FAILED. Cấm mọi chuyển đổi khác, giữ nguyên trạng thái cuối. Bản tin không đọc được mã job phải vào DLQ cách ly kèm ID nguồn và lý do đã lọc trước ACK.
+
+Khởi tạo attempt bằng 0. Mỗi lần Redis cấp quyền chạy tăng đúng một lượt, kể cả lượt thay thế. Chết trước khi cấp quyền không mất lượt. Chết sau khi cấp vẫn mất lượt dù handler chưa chạy. maxAttempts tính cả lượt đầu, độc lập số lần Redis giao tin. Hết hạn lượt cuối thì kết thúc lỗi. Mất phản hồi Redis cần đối chiếu trước khi ghi lại, không tự tính thêm lượt hay quy lỗi cho handler. Giao ít nhất một lần phụ thuộc độ bền, tính sẵn sàng và ngân sách lượt chạy. Không đảm bảo handler hoàn thành thành công.
+
