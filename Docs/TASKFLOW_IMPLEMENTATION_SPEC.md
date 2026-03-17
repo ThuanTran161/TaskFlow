@@ -518,3 +518,75 @@ attempt budget. Successful handler completion is never guaranteed.
 
 ------------------------------------------------------------------------
 
+## 7. Redis data model
+
+Use a configurable namespace prefix, defaulting to `taskflow`.
+
+Example key layout:
+
+``` text
+taskflow:jobs:<jobId>                 HASH
+taskflow:stream:<queue>               STREAM
+taskflow:delayed:<queue>              ZSET
+taskflow:dedupe:<hashOfKey>           STRING or HASH
+taskflow:dead:<queue>                 STREAM
+taskflow:workers:<workerId>           HASH
+taskflow:history:<jobId>              bounded execution history
+taskflow:metrics:<timeBucket>         HASH (optional; prefer Prometheus for metrics)
+```
+
+### 7.1 Redis Streams
+
+-   One Stream per logical queue is acceptable for the MVP.
+-   Use one stable group per queue. Create it at 0-0 with MKSTREAM so
+    jobs submitted before the first worker are eligible.
+-   Each worker instance uses a unique consumer name.
+-   Use `XREADGROUP` to consume.
+-   Use `XACK` only after the job outcome has been durably recorded.
+-   Use `XPENDING` for diagnostics.
+-   Use `XAUTOCLAIM` with a conservative idle threshold and a bounded
+    scan cursor. Apply section 8.3 before authorizing execution.
+
+### 7.2 Delayed jobs
+
+Use a Sorted Set:
+
+-   member: job ID;
+-   score: scheduled time in epoch milliseconds.
+
+The scheduler periodically fetches due members and atomically performs the following steps.
+
+1.
+verifies the job is still eligible
+2. adds the job to the ready Stream;
+3. updates its state to `QUEUED`
+4. removes it from the delayed Sorted
+Set.
+
+Use a Lua script to avoid duplicate promotion when multiple scheduler
+instances run. For the MVP, one scheduler instance is sufficient, but
+the promotion operation should be safe if two instances race.
+
+### 7.3 Idempotency
+
+Producer idempotency prevents duplicate submissions when a client
+retries an API request. It does **not** guarantee that task side effects
+happen once.
+
+-   Accept an optional idempotency key.
+-   Scope the key by namespace, application, queue and task type.
+-   Store a mapping to the existing job ID with a configurable TTL.
+-   Make the deduplication check and job creation atomic.
+-   Return the existing job ID for an identical request. Reject different
+    content under the same live key with a conflict (HTTP 409). Compare
+    canonical request fields before deriving server timestamps.
+-   Document that handler side effects need their own idempotency
+    strategy.
+
+### 7.4 Redis persistence
+
+Document that job durability depends on Redis persistence and deployment
+configuration. For local development, enable AOF in Docker Compose. Do
+not claim that Redis Streams alone make data durable under every failure
+mode.
+
