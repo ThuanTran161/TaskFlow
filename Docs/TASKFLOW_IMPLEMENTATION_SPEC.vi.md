@@ -301,3 +301,34 @@ Bật DLQ mặc định thì dùng DEAD_LETTER, tắt thì dùng FAILED. Cấm m
 
 Khởi tạo attempt bằng 0. Mỗi lần Redis cấp quyền chạy tăng đúng một lượt, kể cả lượt thay thế. Chết trước khi cấp quyền không mất lượt. Chết sau khi cấp vẫn mất lượt dù handler chưa chạy. maxAttempts tính cả lượt đầu, độc lập số lần Redis giao tin. Hết hạn lượt cuối thì kết thúc lỗi. Mất phản hồi Redis cần đối chiếu trước khi ghi lại, không tự tính thêm lượt hay quy lỗi cho handler. Giao ít nhất một lần phụ thuộc độ bền, tính sẵn sàng và ngân sách lượt chạy. Không đảm bảo handler hoàn thành thành công.
 
+## 7. Mô hình Redis
+
+Dùng tiền tố cấu hình được, mặc định taskflow.
+
+``` text
+taskflow:jobs:<jobId>                 HASH
+taskflow:stream:<queue>               STREAM
+taskflow:delayed:<queue>              ZSET
+taskflow:dedupe:<hashOfKey>           STRING or HASH
+taskflow:dead:<queue>                 STREAM
+taskflow:workers:<workerId>           HASH
+taskflow:history:<jobId>              bounded execution history
+taskflow:metrics:<timeBucket>         HASH (optional; prefer Prometheus for metrics)
+```
+
+### 7.1 Redis Streams
+
+Mỗi queue có một Stream và một consumer group ổn định. Tạo nhóm từ 0-0 với MKSTREAM để nhận cả job gửi trước khi worker khởi động. Mỗi tiến trình có tên consumer riêng. Dùng XREADGROUP để đọc, XACK sau khi ghi kết quả, XPENDING để chẩn đoán, XAUTOCLAIM với ngưỡng nhàn rỗi thận trọng và giới hạn mỗi lần quét. Áp dụng mục 8.3 trước khi chạy.
+
+### 7.2 Job trì hoãn
+
+Sorted Set dùng job ID làm member, thời điểm đến hạn theo epoch mili giây làm score. Scheduler định kỳ kiểm tra trạng thái và hạn hiện tại, thêm bản tin vào Stream, đặt QUEUED và xóa khỏi Sorted Set trong cùng script Lua. MVP có thể dùng một scheduler nhưng hai scheduler chạy đồng thời cũng không được chuyển trùng.
+
+### 7.3 Chống gửi trùng
+
+Khóa tùy chọn được giới hạn theo namespace, ứng dụng, queue và loại tác vụ. Kiểm tra và tạo job nguyên tử. Cùng khóa còn hiệu lực và yêu cầu giống nhau trả ID cũ. Nếu nội dung khác trả HTTP 409. So sánh trường đã chuẩn hóa trước khi thêm thời gian do máy chủ sinh. Cấu hình TTL theo mục 7.6. Hệ thống đích vẫn cần tự xử lý tác động trùng.
+
+### 7.4 Độ bền
+
+Bật AOF trong Compose. Ghi rõ những dữ liệu có thể mất theo cấu hình lưu trữ và triển khai Redis. Riêng Streams không bảo đảm độ bền trước mọi sự cố.
+
