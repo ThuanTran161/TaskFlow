@@ -590,3 +590,58 @@ configuration. For local development, enable AOF in Docker Compose. Do
 not claim that Redis Streams alone make data durable under every failure
 mode.
 
+### 7.5 Atomic operations
+
+Keep versioned Lua resources in taskflow-redis/src/main/resources/lua/.
+Use the operation names below as script basenames. Validate arguments,
+key types, state, ownership and expected entry IDs before mutation.
+Script isolation does not roll back writes on runtime errors. Bound work
+per call, surface partial failures and test reconciliation after faults.
+
+| Operation | Changes committed together |
+|---|---|
+| enqueue | Check dedupe, create metadata, XADD, save entry ID and mapping |
+| schedule | Check dedupe, create metadata, ZADD, save mapping |
+| start-execution | Verify pending owner, grant lease, increment version and attempt, set RUNNING |
+| complete-job | Verify lease, record SUCCEEDED, apply retention, XACK |
+| retry-job | Verify lease, record RETRY_WAIT, ZADD due time, XACK |
+| dead-letter-job | Validate failure authority, append DLQ if enabled, finalize, XACK |
+| promote-job | Verify state and current due score, XADD, save new entry ID and QUEUED, ZREM |
+| renew-lease | Verify live grant, extend within execution deadline |
+| recover-job | Check pending ownership and expiry, replace grant or finalize exhaustion |
+
+Clear active ownership on exit from RUNNING. Record history with the
+corresponding transition when enabled. Keep the last finalized entry ID
+and version for reconciliation. A repeated completion after a lost reply
+must never append another DLQ record, schedule another retry or ACK a
+newer entry. Treat Redis persistence guarantees separately from atomicity.
+
+### 7.6 Retention and capacity
+
+Start with configurable defaults and tune them from measured memory use.
+
+| Data | Default |
+|---|---|
+| SUCCEEDED metadata | 24 hours from completion |
+| FAILED and DEAD_LETTER metadata | 7 days from completion |
+| DLQ entry and replay payload | 7 days, independent of source cleanup |
+| Idempotency mapping | Keep while active, then 24 hours from completion |
+| Worker record | 60 seconds from last heartbeat |
+| Execution history | Last 20 grants, expires with job metadata |
+| QUEUED, RUNNING, SCHEDULED and RETRY_WAIT | No automatic expiry |
+
+Ensure metadata outlives every live mapping. Keep a secure payload
+reference valid through the DLQ replay window or store a protected copy.
+With the single-group design, XDEL only after confirmed XACK in the
+outcome script. Never trim by length or age across unread or pending
+work. Delete expired DLQ entries in bounded batches. Revisit deletion
+before adding another consumer group.
+
+Use dedicated Redis with an explicit memory budget and noeviction.
+Monitor memory, rejected writes, oldest jobs and cleanup lag. Throttle
+admission before capacity runs out. Return a retryable unavailable
+response on rejected writes, preserve pending deliveries and reconcile
+uncertain submissions by key. Alert on orphaned active records.
+
+------------------------------------------------------------------------
+
