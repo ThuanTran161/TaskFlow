@@ -332,3 +332,37 @@ Khóa tùy chọn được giới hạn theo namespace, ứng dụng, queue và 
 
 Bật AOF trong Compose. Ghi rõ những dữ liệu có thể mất theo cấu hình lưu trữ và triển khai Redis. Riêng Streams không bảo đảm độ bền trước mọi sự cố.
 
+### 7.5 Thao tác nguyên tử
+
+Đặt Lua trong taskflow-redis/src/main/resources/lua/ với tên dưới đây và quản lý phiên bản. Kiểm tra tham số, kiểu khóa, trạng thái, quyền và ID trước khi ghi. Lỗi runtime không tự hoàn tác phần đã ghi. Giới hạn lượng việc mỗi lần gọi và kiểm thử đối chiếu khi lỗi một phần.
+
+| Script | Thao tác trong cùng lần gọi |
+|---|---|
+| enqueue | Kiểm tra trùng, tạo metadata, XADD, lưu ID và ánh xạ |
+| schedule | Kiểm tra trùng, tạo metadata, ZADD, lưu ánh xạ |
+| start-execution | Xác minh chủ pending, cấp quyền, tăng phiên bản và lượt, đặt RUNNING |
+| complete-job | Kiểm tra quyền, ghi SUCCEEDED, áp dụng thời hạn lưu, XACK |
+| retry-job | Kiểm tra quyền, ghi RETRY_WAIT, ZADD hạn mới, XACK |
+| dead-letter-job | Xác thực quyền kết thúc lỗi, ghi DLQ nếu bật, chốt trạng thái, XACK |
+| promote-job | Kiểm tra trạng thái và hạn, XADD, lưu ID mới và QUEUED, ZREM |
+| renew-lease | Kiểm tra quyền còn hiệu lực và gia hạn trong giới hạn thực thi |
+| recover-job | Kiểm tra chủ pending và hạn, thay quyền hoặc kết thúc khi hết lượt |
+
+Xóa quyền hiện hành khi rời RUNNING. Nếu bật lịch sử, ghi cùng thao tác. Giữ ID và phiên bản vừa kết thúc để đối chiếu. Gọi lại sau mất phản hồi không được ghi DLQ, đặt lịch lặp hay ACK bản ghi mới hơn. Phân biệt tính nguyên tử và độ bền lưu trữ.
+
+### 7.6 Thời hạn lưu và dung lượng
+
+| Dữ liệu | Mặc định có thể cấu hình |
+|---|---|
+| SUCCEEDED | 24 giờ sau hoàn tất |
+| FAILED, DEAD_LETTER | 7 ngày sau hoàn tất |
+| Bản ghi DLQ và payload phát lại | 7 ngày độc lập với dữ liệu nguồn |
+| Ánh xạ chống trùng | Suốt thời gian hoạt động và thêm 24 giờ |
+| Worker | 60 giây từ heartbeat cuối |
+| Lịch sử | 20 lượt gần nhất, hết hạn cùng metadata |
+| QUEUED, RUNNING, SCHEDULED, RETRY_WAIT | Không tự hết hạn |
+
+Giữ metadata ít nhất đến khi ánh xạ hết hạn. Bảo vệ bản sao hoặc duy trì tham chiếu payload suốt thời gian phát lại. Với một nhóm, chỉ XDEL sau khi XACK xác nhận thành công trong script. Không cắt Stream theo tuổi hoặc độ dài làm mất bản tin chưa đọc hoặc pending. Dọn DLQ theo lô giới hạn. Xem lại chính sách khi thêm nhóm.
+
+Dùng Redis riêng, đặt giới hạn bộ nhớ và noeviction. Theo dõi bộ nhớ, lượt ghi bị từ chối, tuổi job lâu nhất và độ trễ dọn dẹp. Giảm nhận việc trước khi đầy, báo lỗi tạm thời khi ghi bị từ chối, giữ bản ghi pending, đối chiếu yêu cầu chưa rõ kết quả bằng khóa. Cảnh báo job hoạt động bị mất liên kết. Tinh chỉnh theo số đo.
+
