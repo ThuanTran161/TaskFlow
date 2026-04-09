@@ -645,3 +645,42 @@ uncertain submissions by key. Alert on orphaned active records.
 
 ------------------------------------------------------------------------
 
+## 8. Worker execution and concurrency
+
+### 8.1 Worker responsibilities
+
+A worker must:
+
+1.  connect to Redis;
+2.  ensure the consumer group exists (handle the already-exists
+    response);
+3.  read a message;
+4.  validate and deserialize the payload;
+5.  resolve the task handler;
+6.  execute it under configured concurrency limits;
+7.  record success or failure;
+8.  ACK only after durable outcome recording;
+9.  emit logs and metrics.
+
+### 8.2 Concurrency model
+
+Provide a configurable worker concurrency setting.
+
+Initial recommended implementation:
+
+-   Use a bounded `ExecutorService` for CPU-bound or general blocking
+    handlers.
+-   Benchmark a virtual-thread execution mode for I/O-heavy handlers, with
+    explicit concurrency limits around scarce resources.
+-   Keep Redis polling separate from task execution so slow handlers do
+    not block message intake and recovery.
+-   Do not use an unbounded queue or unbounded task submission.
+-   Reserve capacity before polling or reclaiming. Limit read count to
+    free slots, release unused permits and pause reads when saturated.
+    Use a separate connection for blocking reads so renewals can proceed.
+-   Ensure shutdown is graceful: stop fetching new jobs, allow a
+    configured grace period, then interrupt remaining work if necessary.
+
+Do not assume a single `ThreadPoolExecutor` design is optimal for every
+handler. Make the execution strategy explicit and testable.
+
