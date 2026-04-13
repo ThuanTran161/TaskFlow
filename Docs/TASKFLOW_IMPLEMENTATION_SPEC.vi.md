@@ -366,3 +366,13 @@ Giữ metadata ít nhất đến khi ánh xạ hết hạn. Bảo vệ bản sao
 
 Dùng Redis riêng, đặt giới hạn bộ nhớ và noeviction. Theo dõi bộ nhớ, lượt ghi bị từ chối, tuổi job lâu nhất và độ trễ dọn dẹp. Giảm nhận việc trước khi đầy, báo lỗi tạm thời khi ghi bị từ chối, giữ bản ghi pending, đối chiếu yêu cầu chưa rõ kết quả bằng khóa. Cảnh báo job hoạt động bị mất liên kết. Tinh chỉnh theo số đo.
 
+## 8. Thực thi và đồng thời
+
+### 8.1 Trách nhiệm worker
+
+Kết nối Redis, tạo nhóm nếu chưa tồn tại, đọc bản tin, kiểm tra và giải mã dữ liệu, tìm handler, cấp quyền, chạy trong giới hạn, ghi kết quả trước ACK, xuất log và chỉ số. Xử lý riêng phản hồi nhóm đã tồn tại.
+
+### 8.2 Mô hình đồng thời
+
+Dùng ExecutorService có giới hạn cho CPU hoặc tác vụ chặn thông thường. Đo virtual threads cho công việc I/O và giới hạn tài nguyên khan hiếm. Tách polling, xử lý, phục hồi và kết nối đọc chặn để không cản gia hạn. Giữ chỗ trước khi đọc hoặc thu hồi, giới hạn số bản tin theo chỗ trống, trả chỗ thừa và dừng đọc khi đầy. Không dùng hàng đợi vô hạn. Chiến lược chạy phải cấu hình và kiểm thử được.
+
