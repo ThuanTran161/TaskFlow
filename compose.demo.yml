@@ -30,6 +30,9 @@ services:
     environment:
       <<: *settings
       TASKFLOW_REPORT_DIR: /reports
+      TASKFLOW_ADAPTIVE: "${TASKFLOW_ADAPTIVE:-true}"
+      TASKFLOW_CONCURRENCY: "${TASKFLOW_CONCURRENCY:-4}"
+      TASKFLOW_MIN_CONCURRENCY: "${TASKFLOW_MIN_CONCURRENCY:-1}"
       TASKFLOW_JITTER: "0"
       TASKFLOW_LEASE_MS: "2500"
     command: ["io.github.thuantran161.taskflow.examples.ReportWorker"]

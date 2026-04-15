@@ -2,5 +2,5 @@
   "jobs": 1000,
   "extraAttempts": 4,
   "files": 1000,
-  "drainAfterKillMs": 9141
+  "drainAfterKillMs": 8896
 }

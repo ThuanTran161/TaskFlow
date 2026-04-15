@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 const project='taskflow-demo-'+randomUUID();
-const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',windowsHide:true,env:{...process.env,TASKFLOW_REDIS_PORT:'0'}}).trim();
+const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',windowsHide:true,env:{...process.env,TASKFLOW_REDIS_PORT:'0',TASKFLOW_ADAPTIVE:'true',TASKFLOW_CONCURRENCY:'4',TASKFLOW_MIN_CONCURRENCY:'1'}}).trim();
 const compose=(...args)=>docker('compose','-p',project,'-f','docker-compose.yml','-f','compose.demo.yml',...args);
 async function until(check,timeout=60000){
  const deadline=Date.now()+timeout;
@@ -29,6 +29,10 @@ try{
    await until(()=>fetch(uri+'health').then(r=>r.ok,()=>false));
    const metrics=await (await fetch(uri+'prometheus')).text();
    assert.match(metrics,/taskflow_queue_depth/);
+   if(role==='worker'){
+     assert.match(metrics,/^taskflow_worker_capacity_min 1(?:\.0)?$/m);
+     assert.match(metrics,/^taskflow_worker_capacity_max 4(?:\.0)?$/m);
+   }
  }
  const api=async(path,body,expected=body?202:200)=>{
    const response=await fetch(base+'/api/v1/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
@@ -36,7 +40,15 @@ try{
    return response.json();
  };
  const submit=(name,workMs=0,failures=0,opts={})=>api('jobs',{taskType:'report.generate',payload:{name,rows:500,workMs,failures},...opts}).then(r=>r.jobId);
- await until(async()=> (await api('workers')).length===3);
+ const records=await until(async()=> {
+   const live=await api('workers');
+   return live.length===3 && live;
+ });
+ for(const w of records){
+   assert.equal(w.maxCapacity,'4');
+   assert.equal(w.minCapacity,'1');
+   assert.ok(Number(w.capacity)>=1 && Number(w.capacity)<=4);
+ }
  const workers=compose('ps','-q','worker').split(/\s+/);
  assert.equal(workers.length,3);
  const ids=await batch(12,i=>submit('slow-'+i,4500));
