@@ -65,6 +65,8 @@ function render({ queue, observedAt, stats, workers }) {
         for (const field of [
             w.workerId,
             w.active,
+            w.capacity ? w.capacity + ' / ' + w.maxCapacity : '—',
+            w.lastAdjustment ?? '—',
             w.region,
             Math.max(0, Math.floor((observedAt - w.heartbeat) / 1000)) + 's ago',
         ]) {
