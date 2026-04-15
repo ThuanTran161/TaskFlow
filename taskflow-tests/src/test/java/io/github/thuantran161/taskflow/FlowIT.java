@@ -70,6 +70,28 @@ class FlowIT {
    long end=System.nanoTime()+java.time.Duration.ofSeconds(10).toNanos();
    while(!condition.getAsBoolean()){if(System.nanoTime()>end)fail("Condition timed out");Thread.sleep(10);}
  }
+ @Test void boundIntakeDuringTimeout()throws Exception{
+   var q="slow";
+   var calls=new AtomicInteger();
+   var release=new java.util.concurrent.CountDownLatch(1);
+   var interrupted=new AtomicInteger();
+   var tasks=new TaskRegistry().register("block",Integer.class,(value,ctx)->{
+     calls.incrementAndGet();
+     while(release.getCount()>0){
+       try{release.await();}catch(InterruptedException stop){interrupted.incrementAndGet();}
+     }
+   });
+   for(int i=0;i<4;i++)store.submit(new Request("block",i,q,2,null,null));
+   var worker=new Worker(store,tasks,q,new Worker.Options(2,true,250,20,500));
+   var polling=Thread.startVirtualThread(worker::run);
+   try{
+     waitFor(()->interrupted.get()==2);
+     assertEquals(2,calls.get());
+     assertTrue(redis.execInContainer("redis-cli","XPENDING","it:stream:slow","taskflow").getStdout().startsWith("2"));
+   }finally{worker.close();release.countDown();polling.join(2000);}
+   assertFalse(polling.isAlive());
+   assertThrows(IllegalArgumentException.class,()->new Worker.Options(0,true,0,0,0));
+ }
  @Test void immediate(){
    var registry=new TaskRegistry();
    var count=new AtomicInteger();

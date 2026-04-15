@@ -10,3 +10,7 @@ The namespace, application, queue and task type scope a key. Reuse with differen
 ## Phase 3 - promote scheduled jobs and route exhausted retries to a dead letter stream
 
 The scheduler promotes up to 64 due jobs per call using Redis time. Permanent failures go directly to the DLQ. Set TASKFLOW_JITTER=0 for deterministic delays.
+
+## Phase 4 - bound intake and drain workers under deadline
+
+Both platform and virtual executors acquire a slot before polling. A handler ignoring interruption keeps its slot until return. Shutdown stops intake and leaves unfinished deliveries pending.
