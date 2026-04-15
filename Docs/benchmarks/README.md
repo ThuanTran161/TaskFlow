@@ -44,4 +44,17 @@ At 100,000 jobs the average execution time was under 23 ms, but queue wait excee
 
 ### Adaptive admission
 
-[Adaptive run](adaptive-10k.csv) repeats the 10,000-job stress mode with `TASKFLOW_ADAPTIVE=true` on the final build. Platform threads measured 400.58 jobs/s and 16.202 s p95. Virtual threads measured 409.99 jobs/s and 16.547 s p95. Both completed with zero retries and failures. The fixed-permit runs above preceded the final shutdown and script-tracing edits. Treat these observations as separate runs, not a controlled comparison. Adaptive admission remains opt-in. Validate under representative resource pressure before enabling it.
+[Earlier adaptive run](adaptive-10k.csv) measured 400.58 jobs/s for platform threads and 409.99 jobs/s for virtual threads. Both completed without retries or failures. This run predates the current controller and Redis script changes.
+
+### Current controller
+
+The following runs used the same build, with eight producers, four worker processes, a four-permit ceiling and 10,000 jobs per row. Fixed and adaptive admission each started with a separate Redis container. Within a container the platform and virtual runs used separate namespaces. Run `node scripts/benchmark.mjs comparison.csv --stress` with `TASKFLOW_ADAPTIVE=false` and again with `true`, using a different output path. Leave `TASKFLOW_MIN_CONCURRENCY` at 1.
+
+| Admission | Threads | Jobs/s | p95 (s) | p99 (s) | Retries / failed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Fixed](controller-false.csv) | Platform | 433.49 | 14.400 | 15.049 | 0 / 0 |
+| Fixed | Virtual | 446.75 | 14.804 | 15.470 | 0 / 0 |
+| [Adaptive](controller-true.csv) | Platform | 445.05 | 14.025 | 14.640 | 0 / 0 |
+| Adaptive | Virtual | 428.49 | 14.549 | 15.176 | 0 / 0 |
+
+Each cell represents one local burst of simulated I/O. Platform throughput rose about 2.7% and virtual throughput fell about 4.1% in this sample. These results do not establish a universal throughput improvement. The controller defaults to adaptive for its response to pressure. The separate Redis integration test exercises a saturated dependency, checks the reduced intake and verifies recovery and retry. The timing matrix alone cannot show whether the controller changed limits during a run.
