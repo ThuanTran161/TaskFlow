@@ -684,3 +684,54 @@ Initial recommended implementation:
 Do not assume a single `ThreadPoolExecutor` design is optimal for every
 handler. Make the execution strategy explicit and testable.
 
+### 8.3 Long-running tasks
+
+A long-running handler must not be reclaimed by another worker while it
+is still legitimately executing.
+
+Worker heartbeat reports process health. A job lease grants execution
+authority. Stream pending idle time selects recovery candidates. Writing
+a heartbeat hash does not reset pending idle time.
+
+1. Use unique worker IDs per process incarnation and Redis time for
+   deadlines. Every new grant increments executionVersion. Capture
+   jobId, workerId, executionVersion and streamEntryId in an immutable lease.
+2. Require RUNNING, matching identifiers and an unexpired lease on every
+   renewal, completion, retry or handler failure. Reject stale requests
+   without writing or ACKing. Expired owners cannot renew.
+3. Renew periodically on a dedicated executor. In the same guarded
+   script refresh pending idle time with XCLAIM JUSTID for the current
+   entry and owner. Verify the entry is still pending. Stop on lost
+   authority and request cooperative cancellation.
+4. XAUTOCLAIM transfers pending ownership only. Verify the claimant
+   still owns the pending entry inside the recovery script. If the job
+   lease is live, restore pending ownership to the lease holder without
+   starting work. For an expired grant increment recoveryCount on
+   replacement and apply section 6.4. For QUEUED work abandoned before
+   start, grant its first execution normally. Revisit interrupted claims
+   on subsequent scans. Reconcile missing or mismatched metadata explicitly.
+5. An old handler can resume after a pause. Its token fences Redis writes
+   only. Use stable business idempotency keys or downstream fencing for
+   external effects. Do not use the changing attempt number as a dedupe key.
+
+Configure a finite execution timeout per task type. Cap lease renewal at
+the execution deadline. On timeout request interruption, stop renewal
+and let recovery apply the attempt budget. Java interruption is cooperative.
+Keep the local permit until the handler exits and alert on stuck work.
+Validate positive limits, heartbeat below worker TTL, renewal interval
+well below lease duration and reclaim idle threshold at least the lease
+duration. Reject invalid configuration at startup.
+
+### 8.4 Graceful shutdown
+
+-   Stop accepting new messages.
+-   Finish in-flight tasks within a configured timeout.
+-   Persist final state before ACK.
+-   If shutdown exceeds the grace period, leave unfinished messages
+    pending for later recovery.
+-   Do not ACK jobs that did not finish.
+-   Continue renewing during drain, then stop renewal and reject late
+    completions after the grace period.
+
+------------------------------------------------------------------------
+
