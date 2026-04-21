@@ -376,3 +376,19 @@ Kết nối Redis, tạo nhóm nếu chưa tồn tại, đọc bản tin, kiểm
 
 Dùng ExecutorService có giới hạn cho CPU hoặc tác vụ chặn thông thường. Đo virtual threads cho công việc I/O và giới hạn tài nguyên khan hiếm. Tách polling, xử lý, phục hồi và kết nối đọc chặn để không cản gia hạn. Giữ chỗ trước khi đọc hoặc thu hồi, giới hạn số bản tin theo chỗ trống, trả chỗ thừa và dừng đọc khi đầy. Không dùng hàng đợi vô hạn. Chiến lược chạy phải cấu hình và kiểm thử được.
 
+### 8.3 Job chạy lâu
+
+Heartbeat báo sức khỏe tiến trình. Lease là quyền thực thi có thời hạn. Thời gian nhàn rỗi của pending dùng để tìm ứng viên thu hồi. Cập nhật Hash heartbeat không đặt lại thời gian này.
+
+1. Mỗi lần khởi động dùng worker ID mới và thời gian Redis. Tăng executionVersion mỗi lần cấp quyền. Lưu jobId, workerId, executionVersion và streamEntryId trong lease bất biến.
+2. Gia hạn, hoàn tất, thử lại và báo lỗi đều cần RUNNING, đúng các định danh và quyền chưa hết hạn. Từ chối chủ cũ mà không ghi hay ACK.
+3. Gia hạn định kỳ qua executor riêng. Trong cùng script kiểm tra entry vẫn pending, dùng XCLAIM JUSTID để làm mới thời gian nhàn rỗi cho đúng chủ. Mất quyền thì ngừng gia hạn và yêu cầu handler dừng.
+4. XAUTOCLAIM chỉ chuyển quyền pending. Script phục hồi kiểm tra người thu hồi vẫn sở hữu entry. Lease còn hiệu lực thì trả pending về chủ cũ và không chạy lại. Khi thay quyền hết hạn, tăng recoveryCount và áp dụng mục 6.4. Nếu job còn QUEUED, cấp quyền bình thường. Quét lại việc thu hồi bị ngắt. Đối chiếu metadata thiếu hoặc sai.
+5. Handler cũ có thể tiếp tục sau khi tạm dừng. Token chỉ bảo vệ thao tác Redis. Dùng khóa nghiệp vụ ổn định hoặc kiểm soát phiên bản tại đích. Không dùng số lượt thay đổi làm khóa chống trùng.
+
+Đặt timeout hữu hạn theo loại tác vụ. Không gia hạn quá deadline. Quá hạn thì yêu cầu ngắt, dừng gia hạn và để phục hồi kiểm tra số lượt. Java cần handler hợp tác để dừng. Giữ chỗ đến khi handler thực sự thoát và cảnh báo nếu bị kẹt. Khi khởi động từ chối giới hạn không dương, chu kỳ heartbeat từ TTL worker trở lên, gia hạn không đủ sớm hoặc ngưỡng thu hồi ngắn hơn lease.
+
+### 8.4 Dừng an toàn
+
+Ngừng đọc mới, tiếp tục gia hạn cho việc đang chạy trong thời gian chờ. Ghi kết quả trước ACK. Hết thời gian thì yêu cầu ngắt, dừng gia hạn, từ chối kết quả muộn và để việc chưa xong ở pending cho lần phục hồi sau.
+
