@@ -735,3 +735,60 @@ duration. Reject invalid configuration at startup.
 
 ------------------------------------------------------------------------
 
+## 9. Retry, backoff and dead-letter behavior
+
+### 9.1 Retry policy
+
+Implement configurable:
+
+-   maximum attempts;
+-   initial delay;
+-   multiplier;
+-   maximum delay;
+-   optional jitter;
+-   retryable exception classification.
+
+Example exponential backoff:
+
+``` text
+delay = min(initialDelay * multiplier^(attempt - 1), maxDelay)
+```
+
+Add jitter to reduce synchronized retry storms. Keep the calculation
+deterministic in unit tests by injecting a random source or disabling
+jitter in tests.
+
+### 9.2 Failure classes
+
+Distinguish:
+
+-   retryable application exception;
+-   non-retryable application exception;
+-   malformed payload / deserialization error;
+-   unknown task type;
+-   infrastructure failure (Redis unavailable);
+-   worker shutdown/interruption.
+
+Do not retry malformed messages forever. Route poison messages to a
+dead-letter path with an error reason.
+
+### 9.3 Dead Letter Queue
+
+A DLQ entry should preserve:
+
+-   original job ID;
+-   task type;
+-   original payload or a secure reference to it;
+-   final error summary;
+-   attempt count;
+-   failed timestamp;
+-   source queue;
+-   correlation/trace ID.
+
+Provide an administrative API or CLI command to inspect DLQ entries.
+For V1, replay creates a new job with originalJobId, a fresh attempt
+budget and an independent replay request key. Preserve the terminal
+source and protect repeated replay requests against duplicate creation.
+
+------------------------------------------------------------------------
+
