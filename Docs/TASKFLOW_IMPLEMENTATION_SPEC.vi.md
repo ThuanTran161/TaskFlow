@@ -392,3 +392,23 @@ Heartbeat báo sức khỏe tiến trình. Lease là quyền thực thi có th�
 
 Ngừng đọc mới, tiếp tục gia hạn cho việc đang chạy trong thời gian chờ. Ghi kết quả trước ACK. Hết thời gian thì yêu cầu ngắt, dừng gia hạn, từ chối kết quả muộn và để việc chưa xong ở pending cho lần phục hồi sau.
 
+## 9. Thử lại, chờ và DLQ
+
+### 9.1 Chính sách thử lại
+
+Cấu hình số lượt tối đa, độ trễ đầu, hệ số nhân, trần thời gian chờ, nhiễu ngẫu nhiên (jitter) và phân loại ngoại lệ.
+
+``` text
+delay = min(initialDelay * multiplier^(attempt - 1), maxDelay)
+```
+
+Dùng jitter giảm tình trạng thử lại đồng loạt. Tiêm nguồn ngẫu nhiên hoặc tắt jitter khi cần kiểm thử xác định.
+
+### 9.2 Phân loại lỗi
+
+Tách lỗi ứng dụng có thể thử lại, lỗi vĩnh viễn, payload hỏng, loại tác vụ lạ, Redis không khả dụng và worker bị ngắt. Đưa bản tin hỏng vào DLQ kèm nguyên nhân, tránh vòng lặp vô hạn.
+
+### 9.3 Hàng đợi lỗi
+
+Giữ mã job gốc, loại, payload hoặc tham chiếu an toàn, tóm tắt lỗi, số lượt, thời điểm lỗi, queue nguồn và trace ID. Cho quản trị viên kiểm tra qua API hoặc CLI. Trong V1, phát lại tạo job mới với originalJobId, ngân sách mới và khóa chống trùng riêng cho yêu cầu phát lại. Giữ nguyên trạng thái cuối của nguồn.
+
