@@ -792,3 +792,29 @@ source and protect repeated replay requests against duplicate creation.
 
 ------------------------------------------------------------------------
 
+## 10. API surface
+
+Spring Boot is an adapter around the framework, not the framework
+itself.
+
+Initial endpoints:
+
+  Method   Endpoint                         Purpose
+  -------- -------------------------------- -------------------------
+  `POST`   `/api/v1/jobs`                   Submit immediate job
+  `POST`   `/api/v1/jobs/scheduled`         Submit delayed job
+  `GET`    `/api/v1/jobs/{jobId}`           Read job status
+  `GET`    `/api/v1/queues/{queue}/stats`   Queue statistics
+  `GET`    `/api/v1/workers`                Worker heartbeat/status
+  `GET`    `/actuator/health`               Health check
+  `GET`    `/actuator/prometheus`           Metrics scrape endpoint
+
+Return appropriate HTTP status codes and structured error bodies.
+Validate queue names, task types, payload size and retry limits. Set a
+reasonable maximum payload size. Do not expose Redis credentials.
+
+The worker must be able to run without the REST API process. A producer
+may use the SDK directly where appropriate.
+
+------------------------------------------------------------------------
+
