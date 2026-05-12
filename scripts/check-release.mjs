@@ -6,7 +6,6 @@ import {
     existsSync,
     mkdirSync,
     mkdtempSync,
-    readFileSync,
     writeFileSync,
     unlinkSync,
     rmdirSync,
@@ -20,7 +19,6 @@ const metrics = randomBytes(32).toString('hex');
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const issuer = 'https://taskflow.invalid';
 const audience = 'release-check';
-const redisImage = readFileSync('pom.xml', 'utf8').match(/<redis.image>([^<]+)/)[1];
 const consumer = resolve('samples/consumer/target');
 assert.ok(existsSync(join(consumer, 'lib')), 'Package samples/consumer before checking the images');
 mkdirSync(resolve('.tools'), { recursive: true });
@@ -148,7 +146,7 @@ try {
         { mode: 0o600 },
     );
     const images = {};
-    for (const role of ['api', 'report-worker', 'scheduler']) {
+    for (const role of ['api', 'report-worker', 'scheduler', 'redis-store']) {
         const image = docker(['build', '--quiet', '--target', role, '.']).split(/\r?\n/).at(-1);
         assert.match(image, /^sha256:[0-9a-f]{64}$/);
         images[role] = image;
@@ -162,7 +160,7 @@ try {
             'store',
             '-p',
             '127.0.0.1::6379',
-            redisImage,
+            images['redis-store'],
             'redis-server',
             '/data/redis.conf',
             '--appendonly',
@@ -302,7 +300,7 @@ try {
     console.log('PASS HTTP 503 during outage, AOF restart, retained deduplication, queue drain');
     const restored = create(
         'restore',
-        [redisImage, 'redis-server', '/data/redis.conf', '--appendonly', 'no'],
+        [images['redis-store'], 'redis-server', '/data/redis.conf', '--appendonly', 'no'],
         redisEnv,
     );
     docker(['cp', config, restored + ':/data/redis.conf']);
