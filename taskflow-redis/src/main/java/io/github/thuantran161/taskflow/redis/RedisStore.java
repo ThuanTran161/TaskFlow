@@ -72,7 +72,7 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
    return new Delivery(q,msg.getId(),worker,msg.getBody().getOrDefault("id",""));
  }
  public Lease start(Delivery d,long lease,long timeout){
-   var result=run(prefix,"start",d.queue(),d.jobId(),d.entry(),d.worker(),""+lease,""+timeout);
+   var result=run(prefix,"start",d.queue(),d.jobId(),d.entry(),d.worker(),""+lease,""+timeout,"","",System.getenv().getOrDefault("TASKFLOW_DLQ","true"));
    if(result==null)return null;
    try{var a=JSON.readTree(result);
      return new Lease(d,a.get(0).asText(),a.get(1).asText(),new Context(d.jobId(),d.queue(),a.get(2).asInt(),a.get(3).asText(),a.get(4).asLong()));
@@ -83,6 +83,20 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
    if(!Set.of("SUCCEEDED","FAILED","RETRY","PERMANENT").contains(outcome))throw new IllegalArgumentException();
    return run(prefix,"finish",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),outcome,error,""+delay,System.getenv().getOrDefault("TASKFLOW_DLQ","true"))!=null;
  }
+ private String cursor="0-0";
+ public Delivery reclaim(String q,String owner,long idle){
+   String result=run(prefix,"claim",q,"",owner,""+idle,cursor);
+   try{
+     var list=JSON.readTree(result);cursor=list.get(0).asText();
+     if(list.size()==1)return null;
+     return new Delivery(q,list.get(1).asText(),owner,list.get(2).asText());
+   }catch(IOException e){throw new UncheckedIOException(e);}
+ }
+ public boolean renew(Lease l,long lease){
+   var d=l.delivery();
+   return run(prefix,"renew",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),""+lease)!=null;
+ }
+ public void heartbeat(String q,String worker,int active){run(prefix,"heartbeat",q,"",worker,""+active);}
  public int promote(String q){return Integer.parseInt(run(prefix,"promote",Jobs.name(q),""));}
  public List<Map<String,String>> dead(String q){
     return db.xrevrange(prefix+"dead:"+Jobs.name(q),Range.unbounded(),Limit.from(100)).stream().map(msg->msg.getBody()).toList();

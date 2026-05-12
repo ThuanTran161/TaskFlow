@@ -92,6 +92,51 @@ class FlowIT {
    assertFalse(polling.isAlive());
    assertThrows(IllegalArgumentException.class,()->new Worker.Options(0,true,0,0,0));
  }
+ @Test void fencesAndRestores()throws Exception{
+   String q="recover";
+   store.ensureGroup(q);
+   var id=store.submit(new Request("sample","data",q,2,null,null)).jobId();
+   var first=store.start(store.read(q,"a"),400,5000);
+   var premature=store.reclaim(q,"b",0);
+   assertNull(store.start(premature,400,5000));
+   assertTrue(store.renew(first,300));
+   var next=takeOver(q,"b",300);
+   var replacement=store.start(next,3000,5000);
+   assertEquals(2,replacement.context().attempt());
+   assertFalse(store.renew(first,500));
+   for(String outcome:java.util.List.of("SUCCEEDED","RETRY","PERMANENT"))
+      assertFalse(store.finish(first,outcome,"",1));
+   assertEquals(State.RUNNING,store.status(id).status());
+   assertTrue(store.finish(replacement,"SUCCEEDED","",0));
+   var last=store.submit(new Request("lost",1,q,1,null,null)).jobId();
+   store.read(q,"crash-before-grant");
+   var grant=store.start(store.reclaim(q,"new",0),100,200);
+   assertEquals(1,grant.context().attempt());
+   assertNull(store.start(takeOver(q,"final",110),300,300));
+   assertEquals(State.DEAD_LETTER,store.status(last).status());
+ }
+ static Delivery takeOver(String queue,String worker,long idle)throws InterruptedException{
+   var delivery=new java.util.concurrent.atomic.AtomicReference<Delivery>();
+   waitFor(()->{delivery.set(store.reclaim(queue,worker,idle));return delivery.get()!=null;});
+   return delivery.get();
+ }
+ @Test void legitimateLongWorkRenews()throws Exception{
+   var q="long";
+   var release=new java.util.concurrent.CountDownLatch(1);
+   var entered=new java.util.concurrent.CountDownLatch(1);
+   var id=store.submit(new Request("run",1,q,3,null,null)).jobId();
+   var worker=new Worker(store,new TaskRegistry().register("run",Integer.class,(v,c)->{entered.countDown();release.await();}),q,new Worker.Options(1,false,6000,500,450));
+   var poller=Thread.startVirtualThread(worker::run);
+   try{
+     assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
+     long start=System.nanoTime();
+     waitFor(()->System.nanoTime()-start>1100000000L);
+     assertNull(store.reclaim(q,"bad",450));
+     release.countDown();
+     waitFor(()->store.status(id).status()==State.SUCCEEDED);
+     assertEquals(1,store.status(id).attempt());
+   }finally{release.countDown();worker.close();poller.join(2000);}
+ }
  @Test void immediate(){
    var registry=new TaskRegistry();
    var count=new AtomicInteger();

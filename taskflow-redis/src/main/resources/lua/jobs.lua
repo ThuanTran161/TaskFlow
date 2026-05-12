@@ -62,6 +62,22 @@ if op=='submit' then
  if tonumber(ARGV[11])>0 then schedule('SCHEDULED',tonumber(ARGV[11])) else enqueue() end
  return id
 end
+if op=='claim' then
+ local result=call('XAUTOCLAIM',stream,group,ARGV[5],ARGV[6],ARGV[7],'COUNT',1)
+ local item=result[2][1]
+ if not item then return cjson.encode({result[1]}) end
+ local claimed=''
+ for i=1,#item[2],2 do if item[2][i]=='id' then claimed=item[2][i+1] end end
+ return cjson.encode({result[1],item[1],claimed})
+end
+if op=='heartbeat' then
+ local key=p..'workers:'..ARGV[5]
+ call('HSET',key,'workerId',ARGV[5],'queue',q,'heartbeat',now,'active',ARGV[6])
+ call('EXPIRE',key,60)
+ call('ZADD',p..'workers',now,ARGV[5])
+ call('ZREMRANGEBYSCORE',p..'workers','-inf',now-60000)
+ return 'OK'
+end
 local entry,owner=ARGV[5],ARGV[6]
 local function ack()
  if call('XACK',stream,group,entry)==1 then call('XDEL',stream,entry) end
@@ -77,22 +93,39 @@ if get('streamEntryId')~=entry or get('queue')~=q then
  return nil
 end
 local state=get('status')
+local exhausted=false
 if op=='start' then
  local pending=call('XPENDING',stream,group,entry,entry,1)
- if #pending==0 or pending[1][2]~=owner or state~='QUEUED' then return nil end
+ if #pending==0 or pending[1][2]~=owner then return nil end
+ if state=='RUNNING' then
+   if tonumber(get('leaseExpiresAt'))>now then
+     call('XCLAIM',stream,group,get('workerId'),0,entry,'JUSTID')
+     return nil
+   end
+   exhausted=tonumber(get('attempt'))>=tonumber(get('maxAttempts'))
+   if not exhausted then call('HINCRBY',job,'recoveryCount',1) end
+ elseif state~='QUEUED' then return nil end
+ if not exhausted then
  local version=call('HINCRBY',job,'executionVersion',1)
  local attempt=call('HINCRBY',job,'attempt',1)
  local deadline=now+tonumber(ARGV[8])
  call('HSET',job,'status','RUNNING','startedAt',now,'workerId',owner,'deadline',deadline,
    'leaseExpiresAt',math.min(deadline,now+tonumber(ARGV[7])))
  return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version})
+ end
 end
 if op=='finish' and get('finalEntry')==entry and get('executionVersion')==ARGV[7] and get('finalOwner')==owner and get('finalOutcome')==ARGV[8] then return 'OK' end
-if state~='RUNNING' or get('workerId')~=owner or get('executionVersion')~=ARGV[7]
- or tonumber(get('leaseExpiresAt'))<=now then return nil end
-if op=='finish' then
- local outcome=ARGV[8]
- local reason=ARGV[9]
+if not exhausted and (state~='RUNNING' or get('workerId')~=owner or get('executionVersion')~=ARGV[7]
+ or tonumber(get('leaseExpiresAt'))<=now) then return nil end
+if op=='renew' then
+ local claimed=call('XCLAIM',stream,group,owner,0,entry,'JUSTID')
+ if #claimed==0 then return nil end
+ call('HSET',job,'leaseExpiresAt',math.min(tonumber(get('deadline')),now+tonumber(ARGV[8])))
+ return 'OK'
+end
+if op=='finish' or exhausted then
+ local outcome=exhausted and 'EXPIRED' or ARGV[8]
+ local reason=exhausted and 'lease_expired' or ARGV[9]
  if outcome=='RETRY' and tonumber(get('attempt'))<tonumber(get('maxAttempts')) then
    schedule('RETRY_WAIT',tonumber(ARGV[10]))
    call('HSET',job,'lastError',reason)
@@ -108,5 +141,6 @@ if op=='finish' then
  call('HSET',job,'finalEntry',entry,'finalOwner',owner,'finalOutcome',outcome)
  call('HDEL',job,'workerId','leaseExpiresAt')
  ack()
+ if exhausted then return nil end
  return 'OK'
 end

@@ -14,3 +14,7 @@ The scheduler promotes up to 64 due jobs per call using Redis time. Permanent fa
 ## Phase 4 - bound intake and drain workers under deadline
 
 Both platform and virtual executors acquire a slot before polling. A handler ignoring interruption keeps its slot until return. Shutdown stops intake and leaves unfinished deliveries pending.
+
+## Phase 5 - renew execution grants and reclaim abandoned deliveries
+
+A pending transfer is provisional. The start script verifies the PEL owner and expiry, restores a live owner or grants a replacement version. An expired final grant goes to terminal failure.

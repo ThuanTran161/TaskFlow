@@ -56,22 +56,46 @@ public final class Worker implements AutoCloseable {
  private void dispatch(Delivery delivery){
    try{
      if(forced)return;
-     var l=store.start(delivery,options.timeout,options.timeout);
+     var l=store.start(delivery,options.lease,options.timeout);
      if(l==null)return;
      var thread=Thread.currentThread();
      var deadline=timer.schedule(thread::interrupt,options.timeout,TimeUnit.MILLISECONDS);
-     try{execute(l);}finally{deadline.cancel(false);}
+     var live=new AtomicBoolean(true);
+     long period=options.lease/3;
+     var renewal=timer.scheduleWithFixedDelay(()->{
+       if(forced||!live.get())return;
+       try{
+         if(!store.renew(l,options.lease)){
+           synchronized(live){if(live.get())thread.interrupt();}
+         }
+       }catch(RedisException unavailable){LOG.warn("Lease renewal unavailable for {}",l.context().jobId());}
+     },period,period,TimeUnit.MILLISECONDS);
+     try{execute(l);}finally{
+       synchronized(live){live.set(false);}
+       deadline.cancel(false);
+       renewal.cancel(false);
+     }
    }catch(RuntimeException failure){LOG.warn("Pending delivery {} after {}",delivery.entry(),failure.getClass().getSimpleName());}
    finally{slots.release();}
  }
  public void run(){
+   timer.scheduleWithFixedDelay(()->{
+     try{store.heartbeat(queue,owner,options.capacity-slots.availablePermits());}
+     catch(RedisException failure){LOG.warn("Heartbeat unavailable");}
+   },0,5,TimeUnit.SECONDS);
+   long nextClaim=System.nanoTime();
    long backoff=100;
    while(!stopping.get()){
      boolean reserved=false;
      try{
        reserved=slots.tryAcquire(100,TimeUnit.MILLISECONDS);
        if(!reserved||stopping.get())continue;
-       Delivery d=store.read(queue,owner);
+       Delivery recovered=null;
+       if(System.nanoTime()-nextClaim>=0){
+         recovered=store.reclaim(queue,owner,options.lease);
+         if(recovered==null)nextClaim=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(Math.min(1000,options.lease/2));
+       }
+       Delivery d=recovered==null?store.read(queue,owner):recovered;
        backoff=100;
        if(d==null||stopping.get())continue;
        executor.execute(()->dispatch(d));
