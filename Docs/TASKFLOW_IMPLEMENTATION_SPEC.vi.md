@@ -412,3 +412,19 @@ Tách lỗi ứng dụng có thể thử lại, lỗi vĩnh viễn, payload hỏ
 
 Giữ mã job gốc, loại, payload hoặc tham chiếu an toàn, tóm tắt lỗi, số lượt, thời điểm lỗi, queue nguồn và trace ID. Cho quản trị viên kiểm tra qua API hoặc CLI. Trong V1, phát lại tạo job mới với originalJobId, ngân sách mới và khóa chống trùng riêng cho yêu cầu phát lại. Giữ nguyên trạng thái cuối của nguồn.
 
+## 10. API
+
+Spring Boot là adapter. Worker chạy được khi API dừng. Producer đáng tin cậy có thể dùng SDK trực tiếp.
+
+| Phương thức | Đường dẫn | Mục đích |
+|---|---|---|
+| POST | /api/v1/jobs | Gửi ngay |
+| POST | /api/v1/jobs/scheduled | Hẹn giờ |
+| GET | /api/v1/jobs/{jobId} | Trạng thái job |
+| GET | /api/v1/queues/{queue}/stats | Thống kê |
+| GET | /api/v1/workers | Heartbeat và trạng thái |
+| GET | /actuator/health | Sức khỏe |
+| GET | /actuator/prometheus | Chỉ số |
+
+Trả mã HTTP phù hợp và lỗi có cấu trúc. Kiểm tra tên queue, loại tác vụ, kích thước payload tối đa và giới hạn thử lại. Bảo vệ thông tin đăng nhập Redis.
+
