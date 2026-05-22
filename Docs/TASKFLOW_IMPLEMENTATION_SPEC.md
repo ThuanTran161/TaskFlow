@@ -818,3 +818,37 @@ may use the SDK directly where appropriate.
 
 ------------------------------------------------------------------------
 
+## 11. Observability
+
+Expose bounded execution history through a restricted job detail view
+in V1. Record attempt, execution version, worker ID, timestamps, duration,
+outcome (including LEASE_EXPIRED) and sanitized error. Separate ready
+backlog, pending, scheduled, retry and DLQ counts. Stream length alone
+is not ready queue depth. Measure queue wait from the latest queuedAt.
+
+Expose low-cardinality metrics such as:
+
+-   `taskflow_jobs_submitted_total`
+-   `taskflow_jobs_started_total`
+-   `taskflow_jobs_succeeded_total`
+-   `taskflow_jobs_failed_total`
+-   `taskflow_jobs_retried_total`
+-   `taskflow_jobs_dead_lettered_total`
+-   `taskflow_job_execution_duration_seconds`
+-   `taskflow_queue_wait_duration_seconds`
+-   `taskflow_queue_depth`
+-   `taskflow_worker_active`
+-   `taskflow_worker_heartbeat_age_seconds`
+-   `taskflow_recoveries_total`
+-   `taskflow_stale_completions_rejected_total`
+-   `taskflow_execution_timeouts_total`
+
+Do not put `jobId`, user ID, arbitrary task payload or other unbounded
+values into Prometheus labels.
+
+Use structured logs with fields such as `jobId`, `taskType`, `queue`,
+`workerId`, `attempt` and `traceId`. Never log secrets or sensitive
+payload contents by default.
+
+------------------------------------------------------------------------
+
