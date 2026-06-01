@@ -428,3 +428,24 @@ Spring Boot là adapter. Worker chạy được khi API dừng. Producer đáng 
 
 Trả mã HTTP phù hợp và lỗi có cấu trúc. Kiểm tra tên queue, loại tác vụ, kích thước payload tối đa và giới hạn thử lại. Bảo vệ thông tin đăng nhập Redis.
 
+## 11. Quan sát hệ thống
+
+V1 cho phép người có quyền xem lịch sử giới hạn gồm lượt, phiên bản, worker, mốc thời gian, thời lượng, kết quả kể cả LEASE_EXPIRED và lỗi đã lọc. Tách số việc sẵn sàng, pending, hẹn giờ, chờ thử lại và DLQ. Độ dài Stream không phản ánh riêng số việc sẵn sàng. Tính thời gian chờ từ queuedAt gần nhất.
+
+-   `taskflow_jobs_submitted_total`
+-   `taskflow_jobs_started_total`
+-   `taskflow_jobs_succeeded_total`
+-   `taskflow_jobs_failed_total`
+-   `taskflow_jobs_retried_total`
+-   `taskflow_jobs_dead_lettered_total`
+-   `taskflow_job_execution_duration_seconds`
+-   `taskflow_queue_wait_duration_seconds`
+-   `taskflow_queue_depth`
+-   `taskflow_worker_active`
+-   `taskflow_worker_heartbeat_age_seconds`
+-   `taskflow_recoveries_total`
+-   `taskflow_stale_completions_rejected_total`
+-   `taskflow_execution_timeouts_total`
+
+Giới hạn số tổ hợp nhãn Prometheus. Không dùng jobId, ID người dùng hoặc payload làm nhãn. Log có cấu trúc gồm jobId, taskType, queue, workerId, attempt và traceId. Ẩn bí mật và dữ liệu nhạy cảm.
+
