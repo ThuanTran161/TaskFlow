@@ -852,3 +852,37 @@ payload contents by default.
 
 ------------------------------------------------------------------------
 
+## 12. Testing strategy
+
+Testing is a first-class feature. A successful build is not sufficient.
+
+### 12.1 Unit tests
+
+Cover:
+
+-   retry delay calculation;
+-   jitter bounds;
+-   state transition validation;
+-   task registration and handler lookup;
+-   payload serialization/deserialization;
+-   idempotency key hashing/scoping;
+-   queue name and request validation;
+-   error classification;
+-   scheduler due-time calculation.
+
+### 12.2 Redis integration tests
+
+Use Testcontainers with a real Redis image. Cover:
+
+-   enqueue and consume;
+-   consumer group creation;
+-   ACK behavior;
+-   pending entry visibility;
+-   stale message reclaim with `XAUTOCLAIM`;
+-   delayed job promotion;
+-   concurrent scheduler race;
+-   atomic idempotent submission;
+-   retry scheduling;
+-   DLQ routing;
+-   Redis reconnect behavior.
+
