@@ -449,3 +449,13 @@ V1 cho phép người có quyền xem lịch sử giới hạn gồm lượt, ph
 
 Giới hạn số tổ hợp nhãn Prometheus. Không dùng jobId, ID người dùng hoặc payload làm nhãn. Log có cấu trúc gồm jobId, taskType, queue, workerId, attempt và traceId. Ẩn bí mật và dữ liệu nhạy cảm.
 
+## 12. Chiến lược kiểm thử
+
+### 12.1 Kiểm thử đơn vị
+
+Kiểm tra công thức chờ và biên jitter, chuyển trạng thái, đăng ký và tra cứu handler, chuyển đổi JSON hai chiều, băm và phạm vi khóa chống trùng, kiểm tra queue và request, phân loại lỗi và tính thời điểm đến hạn.
+
+### 12.2 Tích hợp Redis
+
+Dùng Testcontainers chạy Redis thật. Kiểm tra gửi và nhận, tạo nhóm, ACK, pending, XAUTOCLAIM, chuyển job đến hạn, tranh chấp scheduler, gửi chống trùng nguyên tử, đặt lịch thử lại, chuyển DLQ và kết nối lại.
+
