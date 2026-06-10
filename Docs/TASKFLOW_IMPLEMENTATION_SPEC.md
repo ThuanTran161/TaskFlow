@@ -886,3 +886,44 @@ Use Testcontainers with a real Redis image. Cover:
 -   DLQ routing;
 -   Redis reconnect behavior.
 
+### 12.3 Failure-injection tests
+
+At minimum:
+
+1.  Kill a worker after it receives a job but before it ACKs.
+2.  Kill a worker after the handler side effect but before ACK.
+3.  Restart Redis during load (document expected behavior based on
+    persistence configuration).
+4.  Make a handler fail repeatedly.
+5.  Submit the same idempotency key concurrently.
+6.  Run two scheduler instances against the same delayed queue.
+7.  Make a handler run longer than the normal reclaim idle threshold and
+    verify it is not incorrectly reclaimed.
+8.  Pause A until B takes over, resume A and reject A's renewal, success,
+    retry, DLQ and ACK attempts. Verify B's pending delivery survives.
+9.  Force pending ownership transfer while a lease is valid. Restore the
+    owner and prove that only one grant exists.
+10. Lose the Redis reply after a committed transition and retry the
+    operation. Assert one logical outcome and no duplicate scheduling.
+11. Crash before and after a grant, exhaust the final grant and verify
+    attempt accounting. Test a handler that ignores interruption.
+12. Exercise memory pressure, wrong key types, expiry, cleanup, long
+    schedules, mismatched dedupe requests and unread entries before group
+    creation. Verify no acknowledged acceptance of rejected submissions.
+13. Saturate the executor and verify bounded intake and timely renewals.
+
+For the "side effect succeeded but ACK did not happen" case, demonstrate
+at-least-once behavior and idempotent handler design. Do not claim the
+framework can automatically prevent duplicate external side effects.
+
+### 12.4 Test quality
+
+-   Tests must be deterministic.
+-   Avoid arbitrary sleeps when a polling condition or test hook can be
+    used.
+-   Use short timeouts only in test configuration.
+-   Do not disable tests to make the build pass.
+-   Keep integration tests separate from fast unit tests.
+
+------------------------------------------------------------------------
+
