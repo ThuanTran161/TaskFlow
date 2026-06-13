@@ -459,3 +459,23 @@ Kiểm tra công thức chờ và biên jitter, chuyển trạng thái, đăng k
 
 Dùng Testcontainers chạy Redis thật. Kiểm tra gửi và nhận, tạo nhóm, ACK, pending, XAUTOCLAIM, chuyển job đến hạn, tranh chấp scheduler, gửi chống trùng nguyên tử, đặt lịch thử lại, chuyển DLQ và kết nối lại.
 
+### 12.3 Chủ động gây lỗi
+
+1. Dừng worker sau khi nhận việc, trước ACK.
+2. Dừng sau khi tạo kết quả bên ngoài, trước ACK. Minh họa giao lặp và handler lũy đẳng.
+3. Khởi động lại Redis khi có tải, đối chiếu kỳ vọng theo cấu hình lưu trữ.
+4. Cho handler lỗi liên tiếp.
+5. Gửi đồng thời cùng khóa chống trùng.
+6. Chạy hai scheduler trên cùng queue trì hoãn.
+7. Chạy quá ngưỡng thu hồi mà không bị xử lý lại khi quyền còn hiệu lực.
+8. Dừng A tới khi B tiếp quản. Cho A tiếp tục, từ chối gia hạn, thành công, thử lại, DLQ và ACK từ A. Giữ nguyên pending của B.
+9. Ép chuyển pending trong khi lease còn hiệu lực. Khôi phục chủ, xác nhận chỉ một lượt được cấp.
+10. Làm mất phản hồi sau khi Redis ghi, gọi lại và xác nhận chỉ một kết quả, không đặt lịch lặp.
+11. Dừng trước và sau cấp quyền, để hết lượt cuối, kiểm tra cách đếm và handler bỏ qua ngắt.
+12. Thử áp lực bộ nhớ, sai kiểu khóa, hết hạn, dọn dữ liệu, lịch xa, trùng khóa khác nội dung và entry trước khi tạo nhóm. Không báo thành công khi ghi bị từ chối.
+13. Làm đầy executor và kiểm tra giới hạn đầu vào cùng khả năng gia hạn đúng lúc.
+
+### 12.4 Chất lượng
+
+Kiểm thử phải tái lập được. Ưu tiên chờ điều kiện hoặc điểm đồng bộ thay cho ngủ tùy ý. Timeout ngắn chỉ dùng trong cấu hình test. Không tắt test để build qua. Tách kiểm thử tích hợp khỏi kiểm thử đơn vị nhanh.
+
