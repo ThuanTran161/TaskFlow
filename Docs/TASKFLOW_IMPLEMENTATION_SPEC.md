@@ -927,3 +927,13 @@ framework can automatically prevent duplicate external side effects.
 
 ------------------------------------------------------------------------
 
+### 12.5 Optional handler recovery test fixture
+
+Use JUnit, a real Redis container, two workers and a local report sink. Build test-only hooks in Phase 5 and publish the fixture and example in Phase 7. Accept a handler factory, synthetic input, a stable business key and a probe that counts committed external results. Isolate each run. Never enable failure injection on production endpoints.
+
+1. Pause A after the sink commits and before completion. Stop renewal, wait for expiry and let B acquire the next grant. Resume A while B owns the pending entry, reject A's completion, then let B finish.
+2. Use an append-only sink as a negative control. The checker must detect two results. Repeat with a sink that atomically enforces the business key. Expect two handler calls, one external result, one rejected stale completion, one terminal success and zero pending entries.
+3. Export sanitized JSON and a Markdown timeline with seed, configuration, Redis/JDK versions, grants, owner changes, effect counts, ACK outcome, recovery duration and violated assertions. Fail CI on unexpected counts, missing observations or timeout. Verify the negative control separately. Provide one documented Maven command from a clean checkout.
+
+The probe measures the configured sink only. Repeat runs with identical inputs and checkpoints without assuming identical timing or exactly-once effects for other systems.
+
