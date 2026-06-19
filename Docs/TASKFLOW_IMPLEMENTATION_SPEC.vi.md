@@ -479,3 +479,13 @@ Dùng Testcontainers chạy Redis thật. Kiểm tra gửi và nhận, tạo nh�
 
 Kiểm thử phải tái lập được. Ưu tiên chờ điều kiện hoặc điểm đồng bộ thay cho ngủ tùy ý. Timeout ngắn chỉ dùng trong cấu hình test. Không tắt test để build qua. Tách kiểm thử tích hợp khỏi kiểm thử đơn vị nhanh.
 
+### 12.5 Tiện ích tùy chọn kiểm chứng phục hồi cho từng handler
+
+Dùng JUnit, Redis thật, hai worker và nơi lưu báo cáo cục bộ. Tạo điểm đồng bộ riêng cho test ở Phase 5. Cung cấp bộ kiểm thử và ví dụ ở Phase 7. Đầu vào gồm hàm tạo handler, dữ liệu giả lập, khóa nghiệp vụ ổn định và cách đếm kết quả đã ghi thành công tại đích. Cô lập mỗi lượt chạy. Tuyệt đối không bật cơ chế gây lỗi trên endpoint production.
+
+1. Tạm dừng A ngay sau khi ghi kết quả nhưng trước khi hoàn tất job. Dừng gia hạn, chờ hết quyền rồi để B nhận lượt kế tiếp. Cho A tiếp tục khi B còn giữ pending. Từ chối kết quả của A rồi để B hoàn tất.
+2. Chạy đối chứng với nơi lưu chỉ thêm mới. Bộ kiểm tra phải phát hiện hai báo cáo. Chạy lại với nơi lưu bảo đảm khóa nghiệp vụ duy nhất bằng thao tác nguyên tử. Kỳ vọng hai lần gọi handler, một kết quả bên ngoài, một lần từ chối chủ cũ, một trạng thái thành công cuối và không còn pending.
+3. Xuất JSON đã lọc và diễn biến theo thời gian bằng Markdown gồm seed, cấu hình, phiên bản JDK/Redis, lần cấp và chuyển quyền, số kết quả, ACK, thời gian phục hồi và điều kiện bị vi phạm. CI phải thất bại khi sai số lượng, thiếu quan sát hoặc quá hạn. Kiểm tra đối chứng riêng. Hướng dẫn chạy từ bản clone sạch bằng một lệnh Maven.
+
+Chỉ kết luận cho nơi lưu được đo. Lặp lại với cùng đầu vào và điểm đồng bộ, không giả định thời gian giống hệt hoặc kết quả đúng một lần ở mọi hệ thống.
+
