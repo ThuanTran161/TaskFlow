@@ -937,3 +937,57 @@ Use JUnit, a real Redis container, two workers and a local report sink. Build te
 
 The probe measures the configured sink only. Repeat runs with identical inputs and checkpoints without assuming identical timing or exactly-once effects for other systems.
 
+## 13. Benchmark plan
+
+Benchmark the system only after correctness and recovery behavior are
+tested.
+
+### 13.1 Workloads
+
+Create at least three workloads:
+
+1.  **No-op task:** measures queue and framework overhead.
+2.  **I/O-like task:** simulated or local controlled wait; measures
+    concurrency behavior.
+3.  **CPU-bound task:** deterministic computation; measures CPU scaling.
+
+### 13.2 Variables
+
+Vary:
+
+-   worker process count: 1, 2, 4, 8;
+-   worker concurrency per process;
+-   batch/read size;
+-   payload size;
+-   task duration;
+-   retry rate;
+-   producer submission rate.
+
+### 13.3 Metrics
+
+Report:
+
+-   jobs per second;
+-   p50, p95 and p99 end-to-end latency;
+-   queue wait time;
+-   execution time;
+-   CPU and memory usage;
+-   Redis CPU/memory;
+-   failed/retried jobs;
+-   recovery time after worker termination.
+
+Use repeatable runs and state the machine specifications, JDK version,
+Redis version, Docker settings and workload. Never invent benchmark
+numbers or present theoretical calculations as measured results.
+
+### 13.4 Performance correctness
+
+-   Compare one worker process against multiple processes.
+-   Compare bounded platform threads and virtual threads for I/O-bound
+    tasks.
+-   Do not compare different workloads as if they were equivalent.
+-   Identify bottlenecks before optimizing.
+-   Keep raw benchmark output and scripts in the repository.
+
+------------------------------------------------------------------------
+
