@@ -489,3 +489,23 @@ Dùng JUnit, Redis thật, hai worker và nơi lưu báo cáo cục bộ. Tạo 
 
 Chỉ kết luận cho nơi lưu được đo. Lặp lại với cùng đầu vào và điểm đồng bộ, không giả định thời gian giống hệt hoặc kết quả đúng một lần ở mọi hệ thống.
 
+## 13. Đo hiệu năng
+
+Chỉ đo sau khi xác minh tính đúng đắn và phục hồi.
+
+### 13.1 Tải mẫu
+
+Dùng tác vụ rỗng để đo chi phí framework, chờ cục bộ có kiểm soát để mô phỏng I/O và phép tính xác định để đo tải CPU.
+
+### 13.2 Biến số
+
+Thay đổi số tiến trình worker (1, 2, 4, 8), độ đồng thời mỗi worker, kích thước lô đọc, kích thước payload, thời lượng, tỷ lệ thử lại và tốc độ gửi.
+
+### 13.3 Chỉ số
+
+Báo cáo job/giây, độ trễ đầu cuối p50/p95/p99, chờ queue, thời gian chạy, CPU và bộ nhớ của ứng dụng và Redis, số lỗi và lần thử lại, thời gian phục hồi sau khi worker dừng. Ghi cấu hình máy, JDK, Redis, Docker và tải. Đo lặp lại. Không trình bày số ước lượng như kết quả thực đo.
+
+### 13.4 Tính công bằng
+
+So một worker với nhiều worker và so platform threads có giới hạn với virtual threads trên cùng tải I/O. Xác định nút thắt trước khi tối ưu. Lưu script và dữ liệu thô trong repo.
+
