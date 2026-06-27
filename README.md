@@ -1,14 +1,39 @@
-# TaskFlow
+<h1 align="center">TaskFlow</h1>
 
-**0.1.0 · Java 21** · [Install the Maven bundle](Docs/release.md) · [Deployment checks in Vietnamese](Docs/production-readiness.vi.md)
+<p align="center">
+  Distributed background jobs for Java 21, powered by Redis Streams.
+</p>
 
-Run background jobs on independent Java 21 workers using Redis Streams. Submit through HTTP or a Java client, track attempts, schedule retries and inspect dead letters. Workers use renewable execution grants to reject outcomes from superseded owners.
+<p align="center">
+  <a href="https://github.com/ThuanTran161/TaskFlow/releases/tag/v0.1.0"><img src="Docs/badges/release.svg" alt="Release v0.1.0"></a>
+  <a href="#java-client-and-handlers"><img src="Docs/badges/java.svg" alt="Java 21"></a>
+  <a href="taskflow-server/pom.xml"><img src="Docs/badges/spring-boot.svg" alt="Spring Boot 4.2.1"></a>
+  <a href="Docs/decisions/ADR-001-redis-streams.md"><img src="Docs/badges/redis.svg" alt="Redis 7.4 Streams"></a>
+  <br>
+  <a href="pom.xml"><img src="Docs/badges/maven.svg" alt="Maven 3.9"></a>
+  <a href="compose.demo.yml"><img src="Docs/badges/docker.svg" alt="Docker Compose"></a>
+  <a href="Docs/production.md#9-worker-tuning-and-traces"><img src="Docs/badges/tracing.svg" alt="Tracing OpenTelemetry"></a>
+  <a href="Docs/production.md#2-authentication-and-isolation"><img src="Docs/badges/metrics.svg" alt="Metrics Prometheus"></a>
+</p>
 
-[English spec](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) · [Failure scenarios](Docs/failure-scenarios/README.md) · [Measurements](Docs/benchmarks/README.md) · [Decisions](#design-decisions)
+<p align="center">
+  <a href="#run-the-recovery-demo">Run the demo</a> ·
+  <a href="Docs/release.md">Install the SDK</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="Docs/production.md">Operations</a> ·
+  <a href="Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md">Tiếng Việt</a>
+</p>
 
-[Architecture](#architecture) · [Job lifecycle](Docs/diagrams/job-lifecycle.en.svg) · [CSV request sequence](Docs/diagrams/report-sequence.en.svg) · [Sơ đồ tiếng Việt](Docs/diagrams/README.md)
+Submit a job over HTTP or through the Java SDK. A scheduler releases delayed work, and independent workers adjust how many jobs they accept as load changes. If a worker stops mid-job, another can reclaim the work after its lease expires.
 
-[Download the diagrams (PDF)](Docs/diagrams/TaskFlow.en.pdf) · [Báo cáo tiếng Việt (PDF)](Docs/diagrams/TaskFlow.vi.pdf) · [Live operations](Docs/production.md#8-live-operations)
+**Delivery is at least once.** TaskFlow rejects stale completion attempts. A handler can still run twice, so use a stable business key for external writes. The [PostgreSQL example](taskflow-tests/src/test/java/io/github/thuantran161/taskflow/InventoryIT.java) shows how to keep inventory correct when a worker disappears after a database commit.
+
+| Explore | What to look for |
+| --- | --- |
+| [Job lifecycle](Docs/diagrams/job-lifecycle.en.svg) · [CSV sequence](Docs/diagrams/report-sequence.en.svg) | Follow a submission through scheduling, execution, retries and dead letters. |
+| [Recovery scenarios](Docs/failure-scenarios/README.md) · [Benchmarks](Docs/benchmarks/README.md) | Inspect worker failures and compare fixed and adaptive concurrency. |
+| [Live operations](Docs/production.md#8-live-operations) · [Design decisions](#design-decisions) | Monitor jobs over SSE or STOMP and review the trade-offs behind the queue. |
+| [English spec](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) | Read the execution contract and release criteria. |
 
 ## Before deploying
 
@@ -164,6 +189,8 @@ Set `TASKFLOW_MAX_OUTSTANDING` consistently across producers to bound a queue. A
 - Test the build with Docker running. Use `mvn test` for the fast module checks and `mvn verify` for the full Testcontainers suite. The standalone Redis configuration check is `scripts/verify-redis.ps1`.
 
 ## Architecture
+
+[English diagrams (PDF)](Docs/diagrams/TaskFlow.en.pdf) · [Báo cáo tiếng Việt (PDF)](Docs/diagrams/TaskFlow.vi.pdf) · [Sơ đồ tiếng Việt](Docs/diagrams/README.md)
 
 ![HTTP and Java producers share Redis with independent workers and schedulers](Docs/diagrams/architecture.en.svg)
 
