@@ -13,6 +13,7 @@ public final class ReportWorker {
       System.out.println("Report completed: "+ctx.jobId());
    });
    try(var redis=RedisStore.open()){
+     redis.telemetry.serve(redis,System.getenv().getOrDefault("TASKFLOW_QUEUE","default"));
      try(var worker=new Worker(redis,registry,System.getenv().getOrDefault("TASKFLOW_QUEUE","default"))){
        Runtime.getRuntime().addShutdownHook(new Thread(worker::close));
        worker.run();

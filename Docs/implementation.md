@@ -18,3 +18,7 @@ Both platform and virtual executors acquire a slot before polling. A handler ign
 ## Phase 5 - renew execution grants and reclaim abandoned deliveries
 
 A pending transfer is provisional. The start script verifies the PEL owner and expiry, restores a live owner or grants a replacement version. An expired final grant goes to terminal failure.
+
+## Phase 6 - expose bounded operational metrics and retain terminal outcomes
+
+Set TASKFLOW_METRICS_PORT to enable loopback monitoring on worker and scheduler. The API exposes Actuator. Worker records expire in 60 seconds. Job history retains the last 20 grants.

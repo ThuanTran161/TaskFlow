@@ -59,8 +59,8 @@ public final class Worker implements AutoCloseable {
      var l=store.start(delivery,options.lease,options.timeout);
      if(l==null)return;
      var thread=Thread.currentThread();
-     var deadline=timer.schedule(thread::interrupt,options.timeout,TimeUnit.MILLISECONDS);
      var live=new AtomicBoolean(true);
+     var deadline=timer.schedule(()->{synchronized(live){if(live.get()){store.telemetry.count("execution_timeouts");thread.interrupt();}}},options.timeout,TimeUnit.MILLISECONDS);
      long period=options.lease/3;
      var renewal=timer.scheduleWithFixedDelay(()->{
        if(forced||!live.get())return;
@@ -70,7 +70,11 @@ public final class Worker implements AutoCloseable {
          }
        }catch(RedisException unavailable){LOG.warn("Lease renewal unavailable for {}",l.context().jobId());}
      },period,period,TimeUnit.MILLISECONDS);
+     long start=System.nanoTime();
+     store.telemetry.active.incrementAndGet();
      try{execute(l);}finally{
+       store.telemetry.active.decrementAndGet();
+       store.telemetry.duration("job_execution",TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
        synchronized(live){live.set(false);}
        deadline.cancel(false);
        renewal.cancel(false);
@@ -80,7 +84,7 @@ public final class Worker implements AutoCloseable {
  }
  public void run(){
    timer.scheduleWithFixedDelay(()->{
-     try{store.heartbeat(queue,owner,options.capacity-slots.availablePermits());}
+     try{store.heartbeat(queue,owner,store.telemetry.active.get());store.telemetry.lastBeat=System.currentTimeMillis();}
      catch(RedisException failure){LOG.warn("Heartbeat unavailable");}
    },0,5,TimeUnit.SECONDS);
    long nextClaim=System.nanoTime();

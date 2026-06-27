@@ -21,7 +21,21 @@ local delayed=p..'delayed:'..q
 local dead=p..'dead:'..q
 check(delayed,'zset')
 check(dead,'stream')
+local retries=p..'retry:'..q
+check(retries,'set')
+if op=='stats' then
+ local pending=0
+ if call('EXISTS',stream)==1 and #call('XINFO','GROUPS',stream)>0 then
+   pending=call('XPENDING',stream,group)[1]
+ end
+ local retry=call('SCARD',retries)
+ return cjson.encode({ready=call('XLEN',stream)-pending,pending=pending,retry=retry,
+   scheduled=call('ZCARD',delayed)-retry,dead=call('XLEN',dead)})
+end
 if op=='promote' then
+ local cutoff=now-tonumber(ARGV[5])
+ local old=call('XRANGE',dead,'-',cutoff..'-0','COUNT',100)
+ for _,record in ipairs(old) do call('XDEL',dead,record[1]) end
  local due=call('ZRANGEBYSCORE',delayed,'-inf',now,'LIMIT',0,64)
  local moved=0
  for _,candidate in ipairs(due) do
@@ -35,10 +49,12 @@ if op=='promote' then
      call('XADD',dead,'*','jobId',id,'reason','invalid_schedule','failedAt',now)
    end
    call('ZREM',delayed,id)
+   call('SREM',retries,id)
  end
  return tostring(moved)
 end
 local function schedule(state,delay)
+ if state=='RETRY_WAIT' then call('SADD',retries,id) end
  call('HSET',job,'status',state,'scheduledAt',now+delay)
  call('ZADD',delayed,now+delay,id)
 end
@@ -92,6 +108,14 @@ if get('streamEntryId')~=entry or get('queue')~=q then
  end
  return nil
 end
+local history=p..'history:'..id
+check(history,'list')
+local function record(status,reason)
+ call('LPUSH',history,cjson.encode({attempt=tonumber(get('attempt')),version=tonumber(get('executionVersion')),
+   workerId=get('workerId'),startedAt=tonumber(get('startedAt')),endedAt=now,
+   durationMs=now-tonumber(get('startedAt')),outcome=status,reason=reason}))
+ call('LTRIM',history,0,19)
+end
 local state=get('status')
 local exhausted=false
 if op=='start' then
@@ -103,7 +127,10 @@ if op=='start' then
      return nil
    end
    exhausted=tonumber(get('attempt'))>=tonumber(get('maxAttempts'))
-   if not exhausted then call('HINCRBY',job,'recoveryCount',1) end
+   if not exhausted then
+     record('LEASE_EXPIRED','lease_expired')
+     call('HINCRBY',job,'recoveryCount',1)
+   end
  elseif state~='QUEUED' then return nil end
  if not exhausted then
  local version=call('HINCRBY',job,'executionVersion',1)
@@ -111,7 +138,7 @@ if op=='start' then
  local deadline=now+tonumber(ARGV[8])
  call('HSET',job,'status','RUNNING','startedAt',now,'workerId',owner,'deadline',deadline,
    'leaseExpiresAt',math.min(deadline,now+tonumber(ARGV[7])))
- return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version})
+ return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version,now-tonumber(get('queuedAt')),tonumber(get('recoveryCount') or '0')})
  end
 end
 if op=='finish' and get('finalEntry')==entry and get('executionVersion')==ARGV[7] and get('finalOwner')==owner and get('finalOutcome')==ARGV[8] then return 'OK' end
@@ -137,10 +164,20 @@ if op=='finish' or exhausted then
           'reason',reason,'attempt',get('attempt'),'failedAt',now,'payloadRef',job)
    end
    call('HSET',job,'status',final,'completedAt',now,'lastError',reason)
+   local ttl=final=='SUCCEEDED' and tonumber(ARGV[12]) or tonumber(ARGV[13])
+   local mapping=get('dedupe')
+   if mapping then
+     call('PEXPIRE',mapping,tonumber(ARGV[14]))
+     ttl=math.max(ttl,tonumber(ARGV[14]))
+   end
+   call('PEXPIRE',job,ttl)
  end
+  record(get('status'),reason)
+ local remaining=call('PTTL',job)
+ if remaining>0 then call('PEXPIRE',history,remaining) end
  call('HSET',job,'finalEntry',entry,'finalOwner',owner,'finalOutcome',outcome)
  call('HDEL',job,'workerId','leaseExpiresAt')
  ack()
  if exhausted then return nil end
- return 'OK'
+ return get('status')
 end

@@ -137,6 +137,22 @@ class FlowIT {
      assertEquals(1,store.status(id).attempt());
    }finally{release.countDown();worker.close();poller.join(2000);}
  }
+ @Test void telemetryAndRetention()throws Exception{
+   var q="monitored";
+   store.ensureGroup(q);
+   store.heartbeat(q,"active",0);
+   assertTrue(store.workers().stream().anyMatch(w->"active".equals(w.get("workerId"))));
+   var id=store.submit(new Request("run","private",q,1,"private",null)).jobId();
+   assertEquals(1,store.stats(q).get("ready").asInt());
+   var l=store.start(store.read(q,"active"),5000,5000);
+   assertEquals(1,store.stats(q).get("pending").asInt());
+   assertTrue(store.finish(l,"SUCCEEDED","",0));
+   assertEquals(0,store.stats(q).get("pending").asInt());
+   assertFalse(store.history(id).toString().contains("private"));
+   assertEquals(1,store.history(id).size());
+   long ttl=Long.parseLong(redis.execInContainer("redis-cli","TTL","it:jobs:"+id).getStdout().strip());
+   assertTrue(ttl>86000 && ttl<=86400);
+ }
  @Test void immediate(){
    var registry=new TaskRegistry();
    var count=new AtomicInteger();

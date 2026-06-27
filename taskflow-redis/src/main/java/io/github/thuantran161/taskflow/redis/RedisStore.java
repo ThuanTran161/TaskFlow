@@ -19,6 +19,15 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
  private final StatefulRedisConnection<String,String> connection,reader;
  private final RedisCommands<String,String> db;
  private final String prefix;
+ private final String successTtl=ttl("SUCCESS",86400000L);
+ private final String failureTtl=ttl("FAILURE",604800000L);
+ private final String dedupeTtl=ttl("DEDUPE",86400000L);
+ private static String ttl(String kind,long defaultValue){
+   long value=Long.parseLong(System.getenv().getOrDefault("TASKFLOW_"+kind+"_TTL_MS",""+defaultValue));
+   if(value<1000||value>31536000000L)throw new IllegalArgumentException("Invalid retention");
+   return ""+value;
+ }
+ public final Telemetry telemetry=new Telemetry();
  public static RedisStore open(){return new RedisStore(System.getenv().getOrDefault("TASKFLOW_REDIS_URI","redis://127.0.0.1:6379"),
    System.getenv().getOrDefault("TASKFLOW_NAMESPACE","taskflow"));}
  public RedisStore(String uri,String namespace){
@@ -45,8 +54,10 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
    String scope=Jobs.name(System.getenv().getOrDefault("TASKFLOW_APPLICATION","default"))+":"+r.queue()+":"+r.taskType();
    String dedupe=r.idempotencyKey()==null?"":prefix+"dedupe:"+hash(scope+":"+r.idempotencyKey());
    String fingerprint=hash(encode(List.of(payload,r.delayMs(),r.maxAttempts())));
-   String result=run(prefix,"submit",r.queue(),Jobs.id(),r.taskType(),payload,r.maxAttempts().toString(),Jobs.id(),dedupe,fingerprint,""+r.delayMs());
+   String id=Jobs.id();
+   String result=run(prefix,"submit",r.queue(),id,r.taskType(),payload,r.maxAttempts().toString(),Jobs.id(),dedupe,fingerprint,""+r.delayMs());
    if("CONFLICT".equals(result))throw new Conflict();
+   if(id.equals(result))telemetry.count("jobs_submitted");
    return new Submission(result);
  }
  private static String hash(String s){
@@ -72,16 +83,21 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
    return new Delivery(q,msg.getId(),worker,msg.getBody().getOrDefault("id",""));
  }
  public Lease start(Delivery d,long lease,long timeout){
-   var result=run(prefix,"start",d.queue(),d.jobId(),d.entry(),d.worker(),""+lease,""+timeout,"","",System.getenv().getOrDefault("TASKFLOW_DLQ","true"));
+   var result=run(prefix,"start",d.queue(),d.jobId(),d.entry(),d.worker(),""+lease,""+timeout,"","",System.getenv().getOrDefault("TASKFLOW_DLQ","true"),successTtl,failureTtl,dedupeTtl);
    if(result==null)return null;
    try{var a=JSON.readTree(result);
+     telemetry.count("jobs_started");
+     if(a.get(6).asInt()>0)telemetry.count("recoveries");
+     telemetry.duration("queue_wait",a.get(5).asLong());
      return new Lease(d,a.get(0).asText(),a.get(1).asText(),new Context(d.jobId(),d.queue(),a.get(2).asInt(),a.get(3).asText(),a.get(4).asLong()));
    }catch(IOException e){throw new UncheckedIOException(e);}
  }
  public boolean finish(Lease l,String outcome,String error,long delay){
    var d=l.delivery();
    if(!Set.of("SUCCEEDED","FAILED","RETRY","PERMANENT").contains(outcome))throw new IllegalArgumentException();
-   return run(prefix,"finish",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),outcome,error,""+delay,System.getenv().getOrDefault("TASKFLOW_DLQ","true"))!=null;
+   String state=run(prefix,"finish",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),outcome,error,""+delay,System.getenv().getOrDefault("TASKFLOW_DLQ","true"),successTtl,failureTtl,dedupeTtl);
+   telemetry.outcome(l,state);
+   return state!=null;
  }
  private String cursor="0-0";
  public Delivery reclaim(String q,String owner,long idle){
@@ -97,9 +113,22 @@ public final class RedisStore implements Client,ExecutionStore,AutoCloseable {
    return run(prefix,"renew",d.queue(),d.jobId(),d.entry(),d.worker(),""+l.context().version(),""+lease)!=null;
  }
  public void heartbeat(String q,String worker,int active){run(prefix,"heartbeat",q,"",worker,""+active);}
- public int promote(String q){return Integer.parseInt(run(prefix,"promote",Jobs.name(q),""));}
+ public int promote(String q){return Integer.parseInt(run(prefix,"promote",Jobs.name(q),"",failureTtl));}
  public List<Map<String,String>> dead(String q){
     return db.xrevrange(prefix+"dead:"+Jobs.name(q),Range.unbounded(),Limit.from(100)).stream().map(msg->msg.getBody()).toList();
  }
- public void close(){reader.close();connection.close();client.shutdown();}
+ public JsonNode stats(String q){
+   try{return JSON.readTree(run(prefix,"stats",Jobs.name(q),""));}
+   catch(IOException e){throw new UncheckedIOException(e);}
+ }
+ public List<Map<String,String>> workers(){
+   return db.zrevrange(prefix+"workers",0,999).stream().map(w->db.hgetall(prefix+"workers:"+w)).filter(m->!m.isEmpty()).toList();
+ }
+ public List<JsonNode> history(String id){
+   return db.lrange(prefix+"history:"+Jobs.name(id),0,19).stream().map(s->{
+     try{return JSON.readTree(s);}catch(IOException e){throw new UncheckedIOException(e);}
+   }).toList();
+ }
+ public boolean healthy(){return "PONG".equals(db.ping());}
+ public void close(){telemetry.close();reader.close();connection.close();client.shutdown();}
 }

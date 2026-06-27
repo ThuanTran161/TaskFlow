@@ -13,7 +13,14 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 @SpringBootApplication
 public class TaskFlowServer {
  public static void main(String[] args){SpringApplication.run(TaskFlowServer.class,args);}
- @Bean RedisStore store(){return RedisStore.open();}
+ @Bean RedisStore store(io.micrometer.core.instrument.MeterRegistry metrics){
+   RedisStore redis=RedisStore.open();
+   redis.telemetry.bind(metrics,redis,System.getenv().getOrDefault("TASKFLOW_QUEUE","default"));
+   return redis;
+ }
+ @Bean org.springframework.boot.actuate.health.HealthIndicator redisHealth(RedisStore store){
+   return ()->(store.healthy()?org.springframework.boot.actuate.health.Health.up():org.springframework.boot.actuate.health.Health.down()).build();
+ }
 }
 
 @RestController
@@ -27,6 +34,10 @@ class JobsController {
  @PostMapping("/jobs/scheduled")
  @ResponseStatus(HttpStatus.ACCEPTED)
  Submission schedule(@RequestBody Request request){if(request.delayMs()==0)throw new IllegalArgumentException();return store.submit(request);}
+ @GetMapping("/workers")
+ List<Map<String,String>> workers(){return store.workers();}
+ @GetMapping("/queues/{queue}/stats")
+ com.fasterxml.jackson.databind.JsonNode stats(@PathVariable("queue") String queue){return store.stats(queue);}
  @GetMapping("/jobs/{id}")
  Status status(@PathVariable("id") String id){return store.status(id);}
  @ExceptionHandler({IllegalArgumentException.class,HttpMessageNotReadableException.class})
