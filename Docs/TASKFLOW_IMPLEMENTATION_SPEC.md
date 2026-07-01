@@ -991,3 +991,20 @@ numbers or present theoretical calculations as measured results.
 
 ------------------------------------------------------------------------
 
+## 14. Security and operational safeguards
+
+-   Bind management endpoints to an appropriate interface; do not expose
+    them publicly by default.
+-   Use environment variables for Redis credentials and secrets.
+-   Include `.env.example`, never commit real `.env` files.
+-   Validate payload size and task type.
+-   Do not execute arbitrary code from job payloads.
+-   Avoid logging full payloads.
+-   Configure connection/read timeouts.
+-   Handle Redis reconnects with bounded backoff.
+-   Ensure shutdown hooks close clients and executors.
+-   Document that Redis is a trusted infrastructure dependency and
+    should not be publicly exposed.
+
+------------------------------------------------------------------------
+
