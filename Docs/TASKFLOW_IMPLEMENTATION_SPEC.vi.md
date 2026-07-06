@@ -509,3 +509,10 @@ Báo cáo job/giây, độ trễ đầu cuối p50/p95/p99, chờ queue, thời 
 
 So một worker với nhiều worker và so platform threads có giới hạn với virtual threads trên cùng tải I/O. Xác định nút thắt trước khi tối ưu. Lưu script và dữ liệu thô trong repo.
 
+## 14. Bảo mật và vận hành
+
+- Giới hạn giao diện mạng cho endpoint quản trị. Không công khai Redis hoặc endpoint quản trị mặc định.
+- Đọc bí mật qua biến môi trường. Cung cấp .env.example và không commit .env thật.
+- Kiểm tra kích thước payload và loại tác vụ, cấm chạy mã tùy ý từ payload và tránh log toàn bộ dữ liệu.
+- Đặt timeout kết nối và đọc, giới hạn thời gian chờ kết nối lại. Đóng client và executor khi dừng. Ghi rõ Redis là hạ tầng tin cậy.
+
