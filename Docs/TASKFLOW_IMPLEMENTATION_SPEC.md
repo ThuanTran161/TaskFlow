@@ -1008,3 +1008,63 @@ numbers or present theoretical calculations as measured results.
 
 ------------------------------------------------------------------------
 
+## 15. Implementation phases and acceptance criteria
+
+Build sequentially. Run relevant unit, integration and failure tests in
+each phase, update documentation and fix failures before advancing.
+The phase numbers below are delivery milestones. P0 covers atomicity,
+leases, fencing, retention, timeouts and backpressure. P1 includes
+configuration validation in the MVP and operational tools in V1.
+
+### Phase 0 --- Architecture and skeleton
+
+Inspect the workspace and toolchain, confirm module boundaries, pin Java
+21 and Maven dependencies and add lightweight quality checks. Provide a
+README, example environment and minimal Redis Compose service with AOF,
+persistent volume and a health check. Pin the Redis image for tests too.
+
+Create short ADRs under Docs/decisions/ covering context, alternatives,
+decision, rationale and trade-offs.
+
+1. ADR-001-redis-streams.md
+2. ADR-002-at-least-once-delivery.md
+3. ADR-003-job-lifecycle.md
+4. ADR-004-atomic-state-transitions.md
+5. ADR-005-worker-lease-and-recovery.md
+6. ADR-006-idempotency.md
+7. ADR-007-data-retention.md
+8. ADR-008-concurrency-model.md
+9. ADR-009-module-dependencies.md
+
+Acceptance requires a successful mvn clean verify, a verified Redis
+startup, an acyclic dependency graph and a Spring-free core.
+
+### Phase 1 --- Immediate jobs
+
+Implement typed handlers, registry, job model, configuration validation,
+Redis wiring, basic state persistence and minimal submit/status API.
+Use a single in-flight slot and persist outcomes before ACK from day one.
+
+Acceptance requires a separate worker to execute a submitted job through
+QUEUED, RUNNING and SUCCEEDED with real Redis. Reject duplicate handler
+registration and invalid settings. Test submission before worker startup.
+
+### Phase 2 --- Atomic operations and idempotency
+
+Implement shared SDK/API submission, guarded start and completion,
+versioned grants, attempt accounting and write reconciliation. Add the
+remaining scripts alongside the features that use them.
+
+Acceptance requires 100 concurrent identical keyed submissions to return
+one ID and create one logical job. Test conflicting payloads, lost replies,
+stale versions and the pending list after completion.
+
+### Phase 3 --- Scheduler, retry and DLQ
+
+Implement atomic scheduled submission, due promotion, backoff with
+bounded jitter, exception classification, poison handling and DLQ inspection.
+
+Acceptance requires two schedulers to promote a due job exactly once per
+cycle and never early. Verify retry ordering, terminal policy, exhausted
+attempts and malformed messages with both metadata and pending assertions.
+
