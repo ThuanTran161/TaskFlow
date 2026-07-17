@@ -516,3 +516,37 @@ So một worker với nhiều worker và so platform threads có giới hạn v�
 - Kiểm tra kích thước payload và loại tác vụ, cấm chạy mã tùy ý từ payload và tránh log toàn bộ dữ liệu.
 - Đặt timeout kết nối và đọc, giới hạn thời gian chờ kết nối lại. Đóng client và executor khi dừng. Ghi rõ Redis là hạ tầng tin cậy.
 
+## 15. Lộ trình và tiêu chí nghiệm thu
+
+Thực hiện tuần tự. Mỗi giai đoạn chạy kiểm thử đơn vị, tích hợp và sự cố liên quan, cập nhật tài liệu và sửa lỗi trước khi tiếp tục. P0 ưu tiên tính nguyên tử, quyền chạy, chống ghi từ chủ cũ, lưu trữ, timeout và điều tiết tải. P1 gồm kiểm tra cấu hình trong MVP và công cụ vận hành V1.
+
+### Phase 0 — Kiến trúc và khung dự án
+
+Kiểm tra môi trường, module, Java 21, Maven, cố định phiên bản, thiết lập kiểm tra chất lượng nhẹ, README, cấu hình mẫu và Redis Compose với AOF, volume, health check. Cố định phiên bản image cho test.
+
+Viết chín ADR trong Docs/decisions/ ghi bối cảnh, phương án, lựa chọn, lý do và đánh đổi.
+
+1. ADR-001-redis-streams.md
+2. ADR-002-at-least-once-delivery.md
+3. ADR-003-job-lifecycle.md
+4. ADR-004-atomic-state-transitions.md
+5. ADR-005-worker-lease-and-recovery.md
+6. ADR-006-idempotency.md
+7. ADR-007-data-retention.md
+8. ADR-008-concurrency-model.md
+9. ADR-009-module-dependencies.md
+
+Nghiệm thu khi mvn clean verify thành công, Redis khởi động được, module không phụ thuộc vòng và core độc lập Spring.
+
+### Phase 1 — Job chạy ngay
+
+Triển khai handler định kiểu, registry, mô hình, kiểm tra cấu hình, Redis, lưu trạng thái và API gửi/tra cứu. Bắt đầu với một chỗ chạy, ghi kết quả trước ACK. Kiểm tra worker riêng chuyển QUEUED → RUNNING → SUCCEEDED trên Redis thật, từ chối đăng ký trùng và cấu hình sai, nhận job gửi trước khi có worker.
+
+### Phase 2 — Nguyên tử và chống trùng
+
+Dùng chung đường gửi SDK/API, kiểm soát bắt đầu và hoàn tất, phiên bản quyền, số lượt và đối chiếu ghi. Bổ sung script theo tính năng. Kiểm tra 100 yêu cầu đồng thời giống nhau cùng khóa chỉ tạo một job và trả cùng ID. Thử xung đột, mất phản hồi, phiên bản cũ và pending sau khi xong.
+
+### Phase 3 — Lập lịch, thử lại và DLQ
+
+Gửi hẹn giờ nguyên tử, chuyển khi đến hạn, chờ tăng dần với jitter giới hạn, phân loại lỗi, cách ly bản tin hỏng và xem DLQ. Hai scheduler chỉ chuyển một lần mỗi chu kỳ và không chạy sớm. Kiểm tra thứ tự, hết lượt, trạng thái cuối, metadata và pending.
+
