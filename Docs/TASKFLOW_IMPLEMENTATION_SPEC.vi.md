@@ -53,9 +53,9 @@ Giữ cấu hình cơ sở dưới đây trừ khi có bằng chứng không tư
 | Giao việc | Redis Streams và Consumer Groups |
 | Trì hoãn | Sorted Set và Lua chuyển job đến hạn vào Stream |
 | Metadata | Redis Hash cho trạng thái, lượt chạy, thời gian và tóm tắt lỗi |
-| HTTP | Spring Boot 3.x cho API quản trị và gửi job |
+| HTTP | Spring Boot 4.2 cho API quản trị và gửi job |
 | Dữ liệu | Jackson JSON, quản lý phiên bản schema khi phù hợp |
-| Kiểm thử | JUnit 5, Mockito, Testcontainers và Redis thật |
+| Kiểm thử | JUnit 6, Testcontainers, Redis và PostgreSQL thật |
 | Đo hiệu năng | JMH cho mã cô lập, công cụ riêng cho toàn hệ thống |
 | Giám sát | Micrometer, Prometheus, giới hạn số tổ hợp nhãn |
 | Chạy cục bộ | Docker Compose cho Redis, API, worker, scheduler và tùy chọn Prometheus/Grafana |
@@ -683,3 +683,9 @@ Cần kiểm chứng riêng trên hạ tầng đích trước khi triển khai. 
 Chạy ứng dụng mẫu đã đóng gói độc lập với ba image Docker. Kiểm tra quyền JWT, nội dung CSV, khôi phục hàng đợi sau khi Redis khởi động lại, khóa chống trùng và dữ liệu trong bản sao RDB. Khi Redis dừng, API đang chạy phải trả 200 cho liveness, 503 cho readiness, health tổng hợp và yêu cầu tạo job hợp lệ đã xác thực. Xem [đánh giá triển khai](production-readiness.vi.md).
 
 Dừng worker, gửi một job trước và một job sau thời điểm sao lưu. Khi Redis khởi động lại có kiểm soát với AOF, cả hai job phải còn trong hàng đợi và hoàn tất khi worker chạy lại. Khi chỉ nạp bản sao RDB vào Redis thứ hai, phải tìm thấy job đầu cùng khóa chống trùng và xác nhận job gửi sau thời điểm sao lưu không có trong dữ liệu khôi phục.
+
+## 22. Phát hành 0.1.0
+
+- Kiểm tra gói Maven đã cố định phiên bản với ứng dụng Java 21 độc lập, danh mục thành phần CycloneDX và mã kiểm tra SHA-256. Tách phụ thuộc kiểm thử khỏi các module chạy thật. Xem [hướng dẫn phát hành](release.md).
+- Kiểm tra HTTPS, Redis TLS có xác minh tên máy, ACL theo dịch vụ và thông tin xác thực đọc từ file. Giữ tên ba Sentinel và địa chỉ máy Redis gặp sự cố phân giải được trong lúc chuyển đổi. Sau khi xác nhận replica nhận dữ liệu, dừng đột ngột máy chính và kiểm tra các dịch vụ tự kết nối lại, phục hồi job, chống gửi trùng và xử lý job hẹn giờ mới.
+- Dùng hai worker xử lý giữ hàng trên PostgreSQL. Đối chiếu biên nhận, tồn kho, đơn hàng và trạng thái cuối khi có yêu cầu trùng đồng thời, giao dịch bị hủy hoặc mất xác nhận. Ứng dụng tích hợp chịu trách nhiệm về khóa nghiệp vụ, giao dịch và các mục tiêu vận hành.

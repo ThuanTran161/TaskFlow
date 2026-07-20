@@ -133,14 +133,14 @@ and documented.
                                                   timestamps and error
                                                   summary
 
-  API                     Spring Boot 3.x         Management and submission
+  API                     Spring Boot 4.2         Management and submission
                                                   API only
 
   Serialization           Jackson JSON            Version payload schema
                                                   where practical
 
-  Tests                   JUnit 5, Mockito,       Real Redis integration
-                          Testcontainers          tests
+  Tests                   JUnit 6,                Redis and PostgreSQL
+                          Testcontainers          integration tests
 
   Benchmark               JMH for isolated code;  Do not confuse
                           custom load harness for microbenchmark and system
@@ -1274,3 +1274,9 @@ Validate the target deployment separately before release. See the [production ru
 Exercise the separately packaged consumer with all three Docker images. Check JWT permissions, CSV contents, queued work across a Redis restart, deduplication and a separate RDB restore. During a Redis outage the running API must report 200 for liveness and 503 for readiness, aggregate health and valid authenticated submissions. See the [runbook](production.md).
 
 Stop the worker and enqueue one job before the snapshot and one after it. After an orderly restart with AOF, both jobs must remain queued and finish when the worker returns. Restoring only the snapshot into a second Redis instance must recover the first job and its idempotency mapping and exclude the later job.
+
+## 22. Release 0.1.0
+
+- Verify the versioned Maven archive with an independent Java 21 producer, CycloneDX component inventory and SHA-256 checksums. Keep test dependencies outside runtime modules. See [release instructions](release.md).
+- Verify HTTPS, Redis TLS with hostname validation, per-service ACLs and mounted credentials. Keep three Sentinel names and the failed data node address resolvable during failover. Kill the primary after confirming replica visibility and check automatic reconnection of all roles, preserved jobs, duplicate submission and new scheduled work.
+- Exercise PostgreSQL inventory reservations through two workers. Compare receipts, stock, reservations and terminal job states under concurrent duplicates, rollback and a lost acknowledgement. The receiving application owns its business key, database transaction and service objectives.

@@ -4,7 +4,7 @@ This release supports an authenticated HTTP boundary, trusted Java clients, one 
 
 ## 1. Build and reuse
 
-Use Java 21, Maven 3.9.x, Node 20+ and local Docker with Linux containers. Run these commands from the root. [Đánh giá triển khai](production-readiness.vi.md) records the local checks and remaining deployment work.
+Use Java 21, Maven 3.9.x, Node 24, OpenSSL 3 and local Docker with Linux containers. Run these commands from the root. [Đánh giá triển khai](production-readiness.vi.md) records the local checks and remaining deployment work.
 
 ```sh
 mvn clean install
@@ -12,9 +12,10 @@ node scripts/check-auth.mjs
 node scripts/demo.mjs
 mvn -f samples/consumer/pom.xml clean package
 node scripts/check-release.mjs
+node scripts/check-ha.mjs
 ```
 
-To keep other projects' Maven caches untouched, pass `"-Dmaven.repo.local=ABSOLUTE_PATH_TO_TASKFLOW/.tools/repository"` to both Maven commands. Replace the placeholder with the real absolute path. The [standalone example](../samples/consumer/pom.xml) imports dependency management, declares taskflow-sdk and provides a runtime logger. Review BOM alignment before importing into an existing application. For a shared release publish the parent and runtime artifacts to a controlled Maven registry under an immutable release version. The current 0.1.0-SNAPSHOT is for local integration.
+To keep other projects' Maven caches untouched, pass `"-Dmaven.repo.local=ABSOLUTE_PATH_TO_TASKFLOW/.tools/repository"` to both Maven commands. Replace the placeholder with the real absolute path. The [standalone example](../samples/consumer/pom.xml) imports dependency management, declares taskflow-sdk and provides a runtime logger. See [installing and verifying 0.1.0](release.md).
 
 The [release rehearsal](../scripts/check-release.mjs) builds all three runtime targets. It uses disposable credentials, a private test network and loopback host ports. It submits reports through authenticated HTTP and the packaged Java consumer, stops the worker and Redis, checks probes and submission failures, restarts Redis, drains outstanding jobs and checks a separate snapshot restore. It removes only its own containers, volumes and network. The CSV directory is temporary. This test does not establish report storage durability, abrupt power-loss behavior, production recovery objectives or readiness of a separate deployment.
 
@@ -24,11 +25,30 @@ The [release rehearsal](../scripts/check-release.mjs) builds all three runtime t
 docker build --target api -t taskflow-local/api:candidate .
 docker build --target scheduler -t taskflow-local/scheduler:candidate .
 docker build --target report-worker -t taskflow-local/report-worker:candidate .
+docker build --target redis-store -t taskflow-local/redis:candidate .
 ```
 
 Build from freshly verified artifacts. Runtime UID and GID are 10001. Mount a writable temporary directory for the JVM, read-only config and key files, and a shared writable /reports volume for the sample worker. Use a read-only root filesystem, drop capabilities, set CPU and memory limits with native memory headroom, and allow the shutdown grace period plus Redis timeout. Replace the example worker with your handler module for a real application. Keep management ports private.
 
 ## 2. Authentication and isolation
+
+Use a secret manager to supply read-only mounts. For example, the following values are paths in a container. Provide a different Redis URI file for each role. Use the SSL settings only on the API, the metrics token only on the worker and scheduler, and the Sentinel settings only for Sentinel.
+
+```properties
+TASKFLOW_REDIS_REQUIRE_TLS=true
+TASKFLOW_REDIS_CA_FILE=/run/secrets/ca.pem
+TASKFLOW_REDIS_URI_FILE=/run/secrets/redis-uri
+TASKFLOW_SENTINEL_USER=lookup
+TASKFLOW_SENTINEL_PASSWORD_FILE=/run/secrets/discovery
+TASKFLOW_METRICS_TOKEN_FILE=/run/secrets/metrics
+SERVER_SSL_ENABLED=true
+SERVER_SSL_CERTIFICATE=file:/run/secrets/api.pem
+SERVER_SSL_CERTIFICATE_PRIVATE_KEY=file:/run/secrets/api.key
+```
+
+Use a single line per secret. Direct and file variants conflict. A missing or blank mount fails startup. Restart roles after rotation and validate them before revoking old credentials. Supplying the CA file requires TLS. TaskFlow rejects disabled peer checks. Keep metrics on a private interface behind a TLS proxy. Use a certificate whose SAN covers the address clients use. Provision JWT verification separately.
+
+The [ACL template](../deploy/redis/service-users.acl.template) is for dedicated standalone or Sentinel data nodes. Render NAMESPACE as the exact application namespace and each SHA256 placeholder as the hex digest of a different random password. Restrict namespace values to the TaskFlow name format. Install the same identities on all data nodes. The template covers service accounts only. Provision separate administration, replication and Sentinel identities before disabling default access. Grant the Sentinel lookup user PING, HELLO, CLIENT SETINFO and SENTINEL GET-MASTER-ADDR-BY-NAME. Cluster deployments need hash-tagged key patterns and topology permissions. Never grant untrusted clients direct script access.
 
 - Set TASKFLOW_REDIS_URI to your secret-managed Redis connection string. Use rediss with verified certificates on private networks, Redis ACLs and firewall rules. Do not put credentials in a tracked file or command line. The SDK, administration CLI and worker are trusted Redis clients. HTTP scopes do not constrain direct Redis access.
 - Use a separate namespace and credential boundary for each trust domain. Callers with jobs.read can read statuses across the configured application. Scope checks do not implement per-user ownership. Do not expose a shared application to unrelated tenants.
@@ -52,6 +72,7 @@ Workers and schedulers expose no listener unless TASKFLOW_METRICS_PORT is positi
 Use Redis 7.4 with Streams, ACLs, persistence, sufficient memory, noeviction and monitored replication. Configure identical mode, namespace and queue settings for all roles. Scripts require access to Redis scripting, INFO memory, TIME, stream groups, hashes, strings, lists, sets, sorted sets and expiry. Permit only trusted processes to invoke them. Verify operator commands separately.
 
 - Standalone is the default. It retains existing keys such as taskflow:jobs:ID.
+- For Sentinel leave mode at standalone and put a URI in the secret mount using the form `rediss-sentinel://ROLE:ENCODED_PASSWORD@snt1:26379,snt2:26379,snt3:26379?sentinelMasterId=queue`. Use three independent fault domains and a quorum of two. Keep node names resolvable after process loss and verify failover from every client subnet. The [drill](../scripts/check-ha.mjs) uses a stable host mapping for a stopped container. It verifies an already replicated write. [Sentinel replication is asynchronous](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/). Reconcile uncertain submissions from an application outbox and protect receiver effects. Use [TLS](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/) for replication and discovery too.
 - Set TASKFLOW_REDIS_MODE=cluster and supply comma-separated seed URIs in TASKFLOW_REDIS_URI. Percent-encode commas inside credentials. Lettuce refreshes topology on redirects and periodically. All advertised node addresses and certificates must be reachable by clients.
 - Each cluster namespace uses one hash tag, for example {billing}:jobs:ID. One slot keeps multi-key transitions atomic. Distribute independent namespaces across slots. This does not scale one busy queue across multiple primaries.
 - A mode change does not move old keys. Drain old work, back up and reconcile deduplication windows before a cutover. The priority extension keeps the original stream for NORMAL. Stop old consumers and schedulers before enabling the new lanes. Allow older grants to drain or expire. Never run the old, region-unaware runtime after enabling regional fencing.

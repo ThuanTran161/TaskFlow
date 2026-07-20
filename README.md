@@ -1,5 +1,7 @@
 # TaskFlow
 
+**0.1.0 · Java 21** · [Install the Maven bundle](Docs/release.md) · [Deployment checks in Vietnamese](Docs/production-readiness.vi.md)
+
 Run background jobs on independent Java 21 workers using Redis Streams. Submit through HTTP or a Java client, track attempts, schedule retries and inspect dead letters. Workers use renewable execution grants to reject outcomes from superseded owners.
 
 [English spec](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) · [Failure scenarios](Docs/failure-scenarios/README.md) · [Measurements](Docs/benchmarks/README.md) · [Decisions](#design-decisions)
@@ -87,7 +89,7 @@ import io.github.thuantran161.taskflow.core.Jobs.Request;
 import io.github.thuantran161.taskflow.sdk.TaskFlowClient;
 import java.util.Map;
 
-try (var client = new TaskFlowClient(System.getenv("TASKFLOW_REDIS_URI"), "taskflow")) {
+try (var client = TaskFlowClient.open()) {
     var job = client.submit(new Request("report.generate",
         Map.of("name", "sample", "rows", 500), "default", 3, "sample-report-1", 0L));
     System.out.println(client.status(job.jobId()));
@@ -135,6 +137,9 @@ Set variables on the corresponding process. The Compose demo supplies its own se
 | TASKFLOW_REDIS_MODE / TASKFLOW_REGION | standalone / unset |
 | TASKFLOW_TIMEOUTS / TASKFLOW_CRON_FILE | {} / unset |
 | TASKFLOW_REDIS_URI | redis://127.0.0.1:6379 |
+| TASKFLOW_REDIS_URI_FILE / TASKFLOW_METRICS_TOKEN_FILE | Optional single-line secret mounts, mutually exclusive with the corresponding direct value |
+| TASKFLOW_REDIS_REQUIRE_TLS / TASKFLOW_REDIS_CA_FILE | false / JVM trust roots. A private CA file also requires TLS |
+| TASKFLOW_SENTINEL_USER / TASKFLOW_SENTINEL_PASSWORD_FILE | Optional separate Sentinel discovery credentials |
 | TASKFLOW_NAMESPACE / TASKFLOW_APPLICATION / TASKFLOW_QUEUE | taskflow / default / default |
 | TASKFLOW_CONCURRENCY / TASKFLOW_VIRTUAL | 4 / false |
 | TASKFLOW_ADAPTIVE / TASKFLOW_MIN_CONCURRENCY | true / 1 |
