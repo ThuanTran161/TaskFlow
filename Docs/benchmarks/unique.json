@@ -1,0 +1,12 @@
+{
+  "duplicates" : 0,
+  "effects" : 1,
+  "jdk" : "21.0.13.1+2-LTS",
+  "leaseMs" : 250,
+  "pending" : 0,
+  "recoveryMs" : 282,
+  "redis" : "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+  "seed" : 42,
+  "timeline" : [ "A wrote result under grant 1", "B acquired grant 2", "A completion accepted = false", "B completed = true, effects = 1, pending = 0" ],
+  "violations" : [ ]
+}

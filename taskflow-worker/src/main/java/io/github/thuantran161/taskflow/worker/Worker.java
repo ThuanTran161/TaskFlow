@@ -36,6 +36,7 @@ public final class Worker implements AutoCloseable {
  private final ScheduledThreadPoolExecutor timer=new ScheduledThreadPoolExecutor(2,Thread.ofPlatform().daemon().factory());
  private final AtomicBoolean stopping=new AtomicBoolean();
  private volatile boolean forced;
+ private volatile Thread poller;
  public Worker(RedisStore store,TaskRegistry tasks,String queue){this(store,tasks,queue,Options.configured());}
  public Worker(RedisStore store,TaskRegistry tasks,String queue,Options options){
    this.store=store;this.tasks=tasks;this.queue=Jobs.name(queue);this.options=options;
@@ -83,6 +84,11 @@ public final class Worker implements AutoCloseable {
    finally{slots.release();}
  }
  public void run(){
+   synchronized(this){
+     if(stopping.get())return;
+     if(poller!=null)throw new IllegalStateException("Worker already started");
+     poller=Thread.currentThread();
+   }
    timer.scheduleWithFixedDelay(()->{
      try{store.heartbeat(queue,owner,store.telemetry.active.get());store.telemetry.lastBeat=System.currentTimeMillis();}
      catch(RedisException failure){LOG.warn("Heartbeat unavailable");}
@@ -107,8 +113,9 @@ public final class Worker implements AutoCloseable {
      }catch(InterruptedException e){Thread.currentThread().interrupt();break;}
      catch(RejectedExecutionException e){if(!stopping.get())throw e;}
      catch(RedisException e){
+       if(stopping.get())break;
        LOG.warn("Worker read interrupted: {}",e.getClass().getSimpleName());
-       try{Thread.sleep(backoff);backoff=Math.min(5000,backoff*2);store.ensureGroup(queue);}
+       try{Thread.sleep(backoff);backoff=Math.min(5000,backoff*2);if(!stopping.get())store.ensureGroup(queue);}
        catch(InterruptedException stop){Thread.currentThread().interrupt();break;}
        catch(RedisException unavailable){LOG.warn("Redis unavailable");}
      }finally{if(reserved)slots.release();}
@@ -117,7 +124,9 @@ public final class Worker implements AutoCloseable {
  @Override public synchronized void close(){
    if(!stopping.compareAndSet(false,true))return;
    executor.shutdown();
-   try{executor.awaitTermination(options.grace,TimeUnit.MILLISECONDS);}
+   try{executor.awaitTermination(options.grace,TimeUnit.MILLISECONDS);
+     if(poller!=null&&poller!=Thread.currentThread())poller.join(3500);
+   }
    catch(InterruptedException e){Thread.currentThread().interrupt();}
    finally{forced=true;executor.shutdownNow();timer.shutdownNow();}
  }

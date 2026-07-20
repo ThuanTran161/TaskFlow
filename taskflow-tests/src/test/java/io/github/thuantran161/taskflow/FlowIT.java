@@ -11,7 +11,7 @@ import org.testcontainers.utility.DockerImageName;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class FlowIT {
- static final GenericContainer<?> redis=new GenericContainer<>(DockerImageName.parse(System.getProperty("taskflow.redis.image"))).withExposedPorts(6379);
+ static final GenericContainer<?> redis=new GenericContainer<>(DockerImageName.parse(System.getProperty("taskflow.redis.image"))).withExposedPorts(6379).withCommand("sh","-c","while true; do redis-server --appendonly yes --protected-mode no || exit 1; done");
  static RedisStore store;
  @BeforeAll static void setup(){
    redis.start();
@@ -152,6 +152,56 @@ class FlowIT {
    assertEquals(1,store.history(id).size());
    long ttl=Long.parseLong(redis.execInContainer("redis-cli","TTL","it:jobs:"+id).getStdout().strip());
    assertTrue(ttl>86000 && ttl<=86400);
+ }
+ @Test void compareSinks()throws Exception{
+   for(boolean unique:new boolean[]{false,true}){
+     java.util.Collection<String> sink=unique?new java.util.HashSet<>():new java.util.ArrayList<>();
+     RecoveryFixture.check(store,String.class,()->(report,context)->sink.add(report),"report-42","report-42",sink::size,unique?1:2,
+        java.nio.file.Path.of("target/recovery/"+(unique?"unique":"append")));
+   }
+ }
+ @Test void poisonAndWrongKeyTypes()throws Exception{
+   String q="poison";
+   store.ensureGroup(q);
+   redis.execInContainer("redis-cli","XADD","it:stream:poison","*","invalid","envelope");
+   assertNull(store.start(store.read(q,"reader"),1000,2000));
+   assertEquals(1,store.dead(q).size());
+   var id=store.submit(new Request("number","broken",q,5,null,null)).jobId();
+   var registry=new TaskRegistry().register("number",Integer.class,(i,c)->fail("Must reject malformed data"));
+   new Worker(store,registry,q).execute(store.start(store.read(q,"a"),1000,2000));
+   assertEquals(State.DEAD_LETTER,store.status(id).status());
+   redis.execInContainer("redis-cli","SET","it:delayed:wrong","not-a-set");
+   assertThrows(io.lettuce.core.RedisException.class,()->store.submit(new Request("task",1,"wrong",1,null,10L)));
+   assertEquals("0",redis.execInContainer("redis-cli","EXISTS","it:stream:wrong").getStdout().strip());
+ }
+ @Test void rejectedWriteAndCleanup()throws Exception{
+   try{
+     redis.execInContainer("redis-cli","CONFIG","SET","maxmemory","1");
+     assertThrows(io.lettuce.core.RedisException.class,()->store.submit(new Request("task",1,"oom",1,null,null)));
+   }finally{redis.execInContainer("redis-cli","CONFIG","SET","maxmemory","0");}
+   assertEquals("0",redis.execInContainer("redis-cli","EXISTS","it:stream:oom").getStdout().strip());
+   redis.execInContainer("redis-cli","XADD","it:dead:cleanup","1-0","reason","old");
+   var delayed=store.submit(new Request("task",1,"cleanup",2,null,31536000000L));
+   store.promote("cleanup");
+   assertTrue(store.dead("cleanup").isEmpty());
+   assertEquals(State.SCHEDULED,store.status(delayed.jobId()).status());
+ }
+ @Test void redisRestartsWithOutstandingDeliveries()throws Exception{
+   String q="restart";
+   store.ensureGroup(q);
+   var ids=new java.util.ArrayList<String>();
+   for(int i=0;i<40;i++)ids.add(store.submit(new Request("task",i,q,2,null,null)).jobId());
+   store.read(q,"old");
+   var shutdown=redis.execInContainer("redis-cli","SHUTDOWN","NOSAVE");
+   assertEquals(0,shutdown.getExitCode());
+   waitFor(()->{
+     try{return store.healthy();}catch(io.lettuce.core.RedisException unavailable){return false;}
+   });
+   assertEquals(39,store.stats(q).get("ready").asInt());
+   assertEquals(1,store.stats(q).get("pending").asInt());
+   var lease=store.start(store.reclaim(q,"new",0),2000,2000);
+   assertTrue(store.finish(lease,"SUCCEEDED","",0));
+   assertEquals(State.SUCCEEDED,store.status(ids.getFirst()).status());
  }
  @Test void immediate(){
    var registry=new TaskRegistry();

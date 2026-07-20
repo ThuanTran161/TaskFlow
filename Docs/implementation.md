@@ -22,3 +22,7 @@ A pending transfer is provisional. The start script verifies the PEL owner and e
 ## Phase 6 - expose bounded operational metrics and retain terminal outcomes
 
 Set TASKFLOW_METRICS_PORT to enable loopback monitoring on worker and scheduler. The API exposes Actuator. Worker records expire in 60 seconds. Job history retains the last 20 grants.
+
+## Phase 7 - verify crash recovery and measure scaling across worker JVMs
+
+The measured matrix contains 24 configurations. For I/O with platform threads, throughput rose from 192.09 jobs/s at one worker to 529.51 at four and dropped to 478.43 at eight. Compare the raw percentiles and CPU data before changing defaults.
