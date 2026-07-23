@@ -1068,3 +1068,74 @@ Acceptance requires two schedulers to promote a due job exactly once per
 cycle and never early. Verify retry ordering, terminal policy, exhausted
 attempts and malformed messages with both metadata and pending assertions.
 
+### Phase 4 --- Concurrency, timeout and backpressure
+
+Implement bounded dispatch, separate polling, capacity reservation,
+per-task deadlines, cooperative cancellation and graceful draining.
+Keep virtual threads opt-in pending comparative measurements.
+
+Acceptance requires bounded intake during overload, no premature permit
+release, no ACK for unfinished work and a documented saturation policy.
+
+### Phase 5 --- Leases, recovery and shutdown
+
+Implement worker identity, process heartbeat, periodic renewal, pending
+recovery, expired-grant replacement and shutdown coordination.
+
+Acceptance requires crash recovery before and after handler side effects,
+safe handling of long jobs, rejection of stale completions and bounded
+attempts after repeated crashes. Demonstrate handler idempotency.
+
+### Phase 6 --- Observability and retention
+
+Implement section 7.6, structured logs, correlation IDs, worker and queue
+statistics, health checks, Prometheus and CLI commands for starting
+worker/scheduler and inspecting jobs and DLQ entries.
+
+Acceptance requires working scrapes from separate roles, bounded labels,
+sanitized operational output and cleanup tests under pressure. Verify
+that pending work and live replay references survive cleanup.
+
+### Phase 7 --- Reliability and benchmarks
+
+Evaluate the optional section 12.5 fixture separately with both duplicate detection and idempotent cases. Run the full failure matrix and Redis interruption tests. Profile CPU,
+heap and threads. Run section 13 with controlled workloads and compare
+fixed platform threads and bounded virtual threads.
+
+Acceptance requires reproducible scripts, raw results, environment,
+limitations and bottleneck analysis. Report throughput, p50/p95/p99,
+CPU and RAM for 1, 2, 4 and 8 workers. Never estimate missing results.
+
+### Phase 8 --- SDK, documentation and demo
+
+Polish the SDK, complete Compose for all roles, add a report generation
+example and document quick start, failure scenarios and sequence diagrams
+for success, retry and crash recovery. Keep raw results under Docs/benchmarks/
+and runnable scenarios documented under Docs/failure-scenarios/.
+
+Acceptance requires a clean-checkout walkthrough with these demonstrations.
+
+- Submit 1,000 jobs to three workers, kill one during execution, reclaim
+  abandoned work and reconcile every job ID. Report duplicate executions.
+- Disable jitter, fail four attempts with 1, 2 and 4 second waits and
+  inspect the DLQ record.
+- Repeat the 100-request dedupe test through the public API.
+- Present worker scaling and platform versus virtual thread measurements
+  for matching CPU and I/O workloads.
+
+### Release boundaries
+
+Phases 0 through 6 deliver the functional MVP. Phases 7 and 8 provide
+the evidence and developer experience required by section 16.
+For the full V1 milestone add bounded history, administrative DLQ replay
+and queue pause/resume. Pause stops new grants while active leases keep
+renewing and accepted jobs stay queued. Test replay dedupe and resume.
+
+Defer rate limiting, cancellation and priority queues to V1.1. Evaluate
+separate high, normal and low streams with weighted service (for example
+6:3:1) and starvation tests before exposing priority in the SDK. Consider
+cron scheduling and OpenTelemetry in V1.2. A dashboard remains optional
+afterward. These extensions are outside the portfolio release criteria.
+
+------------------------------------------------------------------------
+
