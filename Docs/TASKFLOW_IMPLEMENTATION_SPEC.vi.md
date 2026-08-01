@@ -550,3 +550,35 @@ Dùng chung đường gửi SDK/API, kiểm soát bắt đầu và hoàn tất, 
 
 Gửi hẹn giờ nguyên tử, chuyển khi đến hạn, chờ tăng dần với jitter giới hạn, phân loại lỗi, cách ly bản tin hỏng và xem DLQ. Hai scheduler chỉ chuyển một lần mỗi chu kỳ và không chạy sớm. Kiểm tra thứ tự, hết lượt, trạng thái cuối, metadata và pending.
 
+### Phase 4 — Đồng thời và giới hạn tải
+
+Tách polling, giữ chỗ, giới hạn điều phối và thời gian, yêu cầu dừng hợp tác, chờ việc đang chạy. Chỉ bật virtual threads theo lựa chọn trong khi chờ số đo. Khi quá tải phải giới hạn đọc, không trả chỗ sớm, không ACK việc dở và ghi chính sách khi đầy.
+
+### Phase 5 — Quyền chạy và phục hồi
+
+Triển khai định danh worker, heartbeat, gia hạn, thu hồi pending, thay quyền hết hạn, dừng an toàn và điểm đồng bộ mục 12.5. Kiểm chứng sự cố trước và sau tác động bên ngoài, job dài, chủ cũ, giới hạn lượt sau nhiều sự cố và handler lũy đẳng.
+
+### Phase 6 — Quan sát và lưu trữ
+
+Thực hiện mục 7.6, log có cấu trúc, mã liên kết, thống kê worker/queue, sức khỏe, Prometheus, CLI chạy worker/scheduler và kiểm tra job/DLQ. Kiểm tra thu thập riêng từng vai trò, giới hạn nhãn, lọc dữ liệu và dọn dưới tải mà vẫn giữ việc pending và tham chiếu phát lại.
+
+### Phase 7 — Độ tin cậy và hiệu năng
+
+Chạy ma trận lỗi, gián đoạn Redis. Nghiệm thu riêng tiện ích mục 12.5 bằng cả ca phát hiện trùng và ca lũy đẳng. Phân tích CPU, heap, luồng và so sánh hai kiểu luồng có giới hạn theo mục 13. Lưu script tái lập, kết quả thô, môi trường, giới hạn và nút thắt. Báo cáo thông lượng, p50/p95/p99, CPU, RAM với 1, 2, 4, 8 worker. Không tự điền số thiếu.
+
+### Phase 8 — SDK, tài liệu và demo
+
+Hoàn thiện SDK và Compose cho mọi vai trò. Viết hướng dẫn nhanh, ví dụ tạo báo cáo và sơ đồ tuần tự cho thành công, thử lại, worker chết. Lưu số liệu trong Docs/benchmarks/ và kịch bản trong Docs/failure-scenarios/. Từ bản clone sạch cần chạy được năm minh họa.
+
+1. Gửi 1.000 job cho ba worker, dừng một worker giữa chừng, phục hồi, đối chiếu từng ID và báo số lượt trùng.
+2. Tắt jitter, cho bốn lượt thất bại, chờ lần lượt 1, 2, 4 giây và xem DLQ.
+3. Kiểm tra 100 yêu cầu cùng khóa qua API công khai.
+4. Trình bày khả năng mở rộng theo worker.
+5. So sánh platform threads và virtual threads trên cùng tải CPU và I/O.
+
+### Ranh giới phiên bản
+
+Phase 0–6 hoàn thiện MVP chức năng. Phase 7–8 cung cấp minh chứng và trải nghiệm cho mục 16. V1 đầy đủ bổ sung lịch sử giới hạn, phát lại DLQ và tạm dừng/tiếp tục queue. Khi tạm dừng không cấp lượt mới, vẫn gia hạn lượt đang chạy và giữ job đã nhận. Kiểm tra chống phát lại trùng và tiếp tục chạy.
+
+V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream cao, thường, thấp với trọng số 6:3:1 và kiểm tra nguy cơ bỏ đói trước khi mở API. V1.2 xem xét cron và OpenTelemetry. Dashboard tùy chọn sau đó. Các phần mở rộng nằm ngoài tiêu chí bản portfolio.
+
