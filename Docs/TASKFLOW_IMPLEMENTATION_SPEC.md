@@ -1139,3 +1139,32 @@ afterward. These extensions are outside the portfolio release criteria.
 
 ------------------------------------------------------------------------
 
+## 16. Definition of done
+
+The first portfolio-ready release is done only when:
+
+-   [ ] Java 21 Maven project builds cleanly.
+-   [ ] Core does not depend on Spring Boot.
+-   [ ] Producer can submit immediate jobs.
+-   [ ] Worker processes can execute registered handlers.
+-   [ ] Job state can be queried.
+-   [ ] Redis Streams consumer groups are used correctly.
+-   [ ] Retry with backoff works.
+-   [ ] Dead-letter handling works.
+-   [ ] Delayed scheduling works.
+-   [ ] Stale pending jobs can be reclaimed.
+-   [ ] Producer idempotency works atomically.
+-   [ ] Worker shutdown is graceful.
+-   [ ] Integration and failure-injection tests pass.
+-   [ ] Metrics and structured logs are available.
+-   [ ] Docker Compose demo works from a clean checkout.
+-   [ ] Benchmark results are reproducible and honestly reported.
+-   [ ] Architecture, delivery semantics and limitations are documented.
+-   [ ] Expired workers cannot mutate outcomes or ACK newer work.
+-   [ ] Timeout, saturation, retention and memory pressure tests pass.
+-   [ ] Direct SDK and HTTP submissions share validation and dedupe rules.
+-   [ ] Submission, execution, recovery and status queries work without the section 12.5 fixture.
+-   [ ] All nine ADRs and five demonstrations are documented.
+
+------------------------------------------------------------------------
+
