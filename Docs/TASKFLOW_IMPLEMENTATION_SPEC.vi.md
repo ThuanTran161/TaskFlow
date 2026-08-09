@@ -582,3 +582,18 @@ Phase 0–6 hoàn thiện MVP chức năng. Phase 7–8 cung cấp minh chứng 
 
 V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream cao, thường, thấp với trọng số 6:3:1 và kiểm tra nguy cơ bỏ đói trước khi mở API. V1.2 xem xét cron và OpenTelemetry. Dashboard tùy chọn sau đó. Các phần mở rộng nằm ngoài tiêu chí bản portfolio.
 
+## 16. Điều kiện hoàn thành
+
+- [ ] Java 21 và Maven build sạch, core không phụ thuộc Spring Boot.
+- [ ] Gửi ngay, worker riêng chạy handler đã đăng ký, tra cứu trạng thái.
+- [ ] Dùng đúng consumer group, thử lại có backoff, DLQ và đặt lịch.
+- [ ] Thu hồi pending, gửi chống trùng nguyên tử và dừng an toàn.
+- [ ] Kiểm thử tích hợp và gây lỗi đều đạt.
+- [ ] Có chỉ số, log cấu trúc và demo Compose từ bản clone sạch.
+- [ ] Số đo tái lập được, có tài liệu kiến trúc, ngữ nghĩa giao việc và giới hạn.
+- [ ] Worker hết quyền không sửa kết quả hoặc ACK việc mới.
+- [ ] Đạt kiểm thử timeout, quá tải, thời hạn lưu và áp lực bộ nhớ.
+- [ ] SDK trực tiếp và HTTP dùng chung quy tắc kiểm tra và chống trùng.
+- [ ] Luồng gửi, xử lý, phục hồi và tra cứu chạy được khi không cài tiện ích mục 12.5.
+- [ ] Có đủ chín ADR và năm kịch bản demo.
+
