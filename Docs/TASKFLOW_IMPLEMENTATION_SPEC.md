@@ -1168,3 +1168,53 @@ The first portfolio-ready release is done only when:
 
 ------------------------------------------------------------------------
 
+## 17. Engineering rules for the coding agent
+
+Follow these rules throughout implementation:
+
+1.  **Inspect before editing.** Do not overwrite an existing project
+    blindly.
+2.  **Plan first.** Summarize the current repository, propose the next
+    small change and identify risks.
+3.  **Implement incrementally.** Complete one phase or vertical slice at
+    a time.
+4.  **Compile and test after each meaningful change.**
+5.  **Do not fake functionality.** No placeholder methods that report
+    success without doing the work.
+6.  **Do not silently swallow exceptions.** Classify, log safely and
+    surface failures.
+7.  **Do not claim exactly-once delivery.** The system provides
+    at-least-once execution with idempotency support.
+8.  **Do not ACK early.** Persist the outcome or retry record before
+    ACK.
+9.  **Do not use an unbounded worker queue.**
+10. **Do not add Kafka, Kubernetes, a dashboard or unrelated
+    technologies unless explicitly requested.**
+11. **Do not optimize without measurements.**
+12. **Do not invent benchmark results.**
+13. **Keep public APIs small and typed.**
+14. **Write tests for concurrency and failure paths, not only happy
+    paths.**
+15. **Document important design decisions** in `Docs/decisions/` using
+    short ADRs.
+16. **Update this specification** when an intentional design change is
+    made; explain why.
+17. **Never commit secrets, credentials, local environment files or real
+    user data.**
+
+### Required response after each implementation phase
+
+At the end of each phase, report:
+
+-   what was implemented;
+-   key files/modules changed;
+-   commands executed;
+-   test/build results;
+-   known limitations or risks;
+-   the next proposed phase.
+
+Do not claim a test passed unless it was actually run and its result
+observed.
+
+------------------------------------------------------------------------
+
