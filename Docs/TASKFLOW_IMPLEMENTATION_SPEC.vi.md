@@ -4,7 +4,7 @@
 
 > **Loại dự án** — Hạ tầng backend, framework xử lý tác vụ phân tán
 > **Công nghệ** — Java 21, Redis Streams, Maven, Docker Compose
-> **Trạng thái** — Đã kiểm chứng Phase 0. Tiếp theo là Phase 1. Xem [hướng dẫn build](../README.md).
+> **Trạng thái** — Đã triển khai Phase 0–8 và kiểm thử cục bộ. Xem [hướng dẫn build](../README.md).
 
 Đọc tài liệu trước khi sửa mã. Bản tiếng Anh là bản tham chiếu khi hai bản có chênh lệch. Triển khai theo từng giai đoạn nhỏ có thể kiểm thử.
 
@@ -586,18 +586,22 @@ V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream 
 
 ## 16. Điều kiện hoàn thành
 
-- [ ] Java 21 và Maven build sạch, core không phụ thuộc Spring Boot.
-- [ ] Gửi ngay, worker riêng chạy handler đã đăng ký, tra cứu trạng thái.
-- [ ] Dùng đúng consumer group, thử lại có backoff, DLQ và đặt lịch.
-- [ ] Thu hồi pending, gửi chống trùng nguyên tử và dừng an toàn.
-- [ ] Kiểm thử tích hợp và gây lỗi đều đạt.
-- [ ] Có chỉ số, log cấu trúc và demo Compose từ bản clone sạch.
-- [ ] Số đo tái lập được, có tài liệu kiến trúc, ngữ nghĩa giao việc và giới hạn.
-- [ ] Worker hết quyền không sửa kết quả hoặc ACK việc mới.
-- [ ] Đạt kiểm thử timeout, quá tải, thời hạn lưu và áp lực bộ nhớ.
-- [ ] SDK trực tiếp và HTTP dùng chung quy tắc kiểm tra và chống trùng.
-- [ ] Luồng gửi, xử lý, phục hồi và tra cứu chạy được khi không cài tiện ích mục 12.5.
-- [ ] Có đủ chín ADR và năm kịch bản demo.
+- [x] Java 21 và Maven build sạch, core không phụ thuộc Spring Boot.
+- [x] Gửi ngay, worker riêng chạy handler đã đăng ký, tra cứu trạng thái.
+- [x] Dùng đúng consumer group, thử lại có backoff, DLQ và đặt lịch.
+- [x] Thu hồi pending, gửi chống trùng nguyên tử và dừng an toàn.
+- [x] Kiểm thử tích hợp và gây lỗi đều đạt.
+- [x] Có chỉ số, log cấu trúc và demo Compose từ bản clone sạch.
+- [x] Số đo tái lập được, có tài liệu kiến trúc, ngữ nghĩa giao việc và giới hạn.
+- [x] Worker hết quyền không sửa kết quả hoặc ACK việc mới.
+- [x] Đạt kiểm thử timeout, quá tải, thời hạn lưu và áp lực bộ nhớ.
+- [x] SDK trực tiếp và HTTP dùng chung quy tắc kiểm tra và chống trùng.
+- [x] Luồng gửi, xử lý, phục hồi và tra cứu chạy được khi không cài tiện ích mục 12.5.
+- [x] Có đủ chín ADR và năm kịch bản demo.
+
+### Ghi chú sau triển khai
+
+Xem [hướng dẫn vận hành](../README.md), [biên bản từng giai đoạn](implementation.md), [kịch bản lỗi](failure-scenarios/README.md) và [số liệu đo](benchmarks/README.md). Các sơ đồ và API ban đầu thể hiện mục tiêu thiết kế. Mã dùng Jobs.Request, TaskRegistry.register và TaskFlowClient. Handler kết thúc bình thường để báo thành công hoặc ném ngoại lệ khi lỗi. SDK và API dùng chung RedisStore. Các thao tác Redis dùng chung một script Lua để kiểm tra điều kiện và cập nhật nhất quán. Mỗi tiến trình worker nhận một cấu hình timeout, có thể tách queue khi cần hạn khác nhau. Kiểm thử phục hồi là tiện ích tùy chọn. Phạm vi xác minh là một Redis cục bộ, chưa có Redis Cluster hay phân quyền production.
 
 ## 17. Quy tắc cho tác nhân lập trình
 
@@ -623,7 +627,7 @@ V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream 
 
 Nêu phần đã làm, file và module chính, lệnh thực chạy, kết quả build/test quan sát được, rủi ro hoặc giới hạn còn lại và giai đoạn đề xuất tiếp theo. Không báo đạt nếu chưa chạy và xem kết quả.
 
-## 18. Chỉ dẫn đầu tiên cho tác nhân lập trình
+## 18. Chỉ dẫn khởi tạo ban đầu (đã hoàn thành)
 
 Chỉ bắt đầu Phase 0 khi được yêu cầu triển khai.
 

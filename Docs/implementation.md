@@ -1,4 +1,7 @@
-﻿
+# TaskFlow implementation record
+
+The repository uses retrospective author dates for organization. Use the verification commands and reports to assess each change.
+
 ## Phase 1 - submit typed jobs over HTTP and execute on independent workers
 
 Run mvn verify for Testcontainers coverage and node scripts/smoke.mjs after building for an independent API and worker. Only registered task types can execute.
@@ -26,3 +29,7 @@ Set TASKFLOW_METRICS_PORT to enable loopback monitoring on worker and scheduler.
 ## Phase 7 - verify crash recovery and measure scaling across worker JVMs
 
 The measured matrix contains 24 configurations. For I/O with platform threads, throughput rose from 192.09 jobs/s at one worker to 529.51 at four and dropped to 478.43 at eight. Compare the raw percentiles and CPU data before changing defaults.
+
+## Phase 8 - ship report demo, queue controls and verified deployment guide
+
+The clean export demonstrated delayed delivery, 100 concurrent submissions, retry exhaustion and 1,000 CSV reports despite killing one of three workers after publication. Run node scripts/demo.mjs after mvn clean verify. The sample is local-only.

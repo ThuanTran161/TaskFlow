@@ -1,225 +1,385 @@
 package io.github.thuantran161.taskflow;
 
+import static org.junit.jupiter.api.Assertions.*;
+
 import io.github.thuantran161.taskflow.core.*;
 import io.github.thuantran161.taskflow.core.Jobs.*;
 import io.github.thuantran161.taskflow.redis.RedisStore;
 import io.github.thuantran161.taskflow.worker.Worker;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
-import static org.junit.jupiter.api.Assertions.*;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
-import java.util.concurrent.atomic.AtomicInteger;
 
 class FlowIT {
- static final GenericContainer<?> redis=new GenericContainer<>(DockerImageName.parse(System.getProperty("taskflow.redis.image"))).withExposedPorts(6379).withCommand("sh","-c","while true; do redis-server --appendonly yes --protected-mode no || exit 1; done");
- static RedisStore store;
- @BeforeAll static void setup(){
-   redis.start();
-   store=new RedisStore("redis://"+redis.getHost()+":"+redis.getMappedPort(6379),"it");
- }
- @AfterAll static void stop(){if(store!=null)store.close();redis.stop();}
- @Test void dedupeAndReconciliation()throws Exception{
-   var r=new Request("send","text","emails",3,"key",0L);
-   var ids=java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
-   try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
-     var futures=java.util.stream.IntStream.range(0,100).mapToObj(i->pool.submit(()->ids.add(store.submit(r).jobId()))).toList();
-     for(var f:futures)f.get();
-   }
-   assertEquals(1,ids.size());
-   assertThrows(Conflict.class,()->store.submit(new Request("send","different","emails",3,"key",0L)));
-   store.ensureGroup("emails");
-   var d=store.read("emails","A");
-   assertNull(store.read("emails","B"));
-   var l=store.start(d,5000,5000);
-   assertNull(store.start(d,5000,5000));
-   var stale=new Lease(d,l.type(),l.payload(),new Context(d.jobId(),d.queue(),1,"other",0));
-   assertFalse(store.finish(stale,"FAILED","",0));
-   assertTrue(store.finish(l,"SUCCEEDED","",0));
-   assertTrue(store.finish(l,"SUCCEEDED","",0));
-   assertEquals("0",redis.execInContainer("redis-cli","XPENDING","it:stream:emails","taskflow").getStdout().strip());
- }
- @Test void concurrentPromotionRetryAndPoison()throws Exception{
-   String q="scheduled";
-   var id=store.submit(new Request("bad",1,q,2,null,300L)).jobId();
-   store.ensureGroup(q);
-   assertEquals(State.SCHEDULED,store.status(id).status());
-   assertEquals(0,store.promote(q));
-   waitFor(()->!java.time.Instant.now().isBefore(store.status(id).scheduledAt()));
-   try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
-     var a=pool.submit(()->store.promote(q));
-     var b=pool.submit(()->store.promote(q));
-     assertEquals(1,a.get()+b.get());
-   }
-   var first=store.start(store.read(q,"A"),5000,5000);
-   assertTrue(store.finish(first,"RETRY","failed",1));
-   assertEquals(State.RETRY_WAIT,store.status(id).status());
-   waitFor(()->store.promote(q)==1);
-   var second=store.start(store.read(q,"B"),5000,5000);
-   assertFalse(store.finish(first,"SUCCEEDED","",0));
-   assertEquals(2,second.context().attempt());
-   assertTrue(store.finish(second,"RETRY","failed",1));
-   assertEquals(State.DEAD_LETTER,store.status(id).status());
-   assertEquals(1,store.dead(q).size());
-   var invalid=store.submit(new Request("unknown",1,q,4,null,0L));
-   new Worker(store,new TaskRegistry(),q).execute(store.start(store.read(q,"C"),5000,5000));
-   assertEquals(State.DEAD_LETTER,store.status(invalid.jobId()).status());
-   assertEquals(2,store.dead(q).size());
-   assertEquals(4000,new RetryPolicy(1000,2,5000,0).delay(3,.5));
- }
- static void waitFor(java.util.function.BooleanSupplier condition)throws InterruptedException{
-   long end=System.nanoTime()+java.time.Duration.ofSeconds(10).toNanos();
-   while(!condition.getAsBoolean()){if(System.nanoTime()>end)fail("Condition timed out");Thread.sleep(10);}
- }
- @Test void boundIntakeDuringTimeout()throws Exception{
-   var q="slow";
-   var calls=new AtomicInteger();
-   var release=new java.util.concurrent.CountDownLatch(1);
-   var interrupted=new AtomicInteger();
-   var tasks=new TaskRegistry().register("block",Integer.class,(value,ctx)->{
-     calls.incrementAndGet();
-     while(release.getCount()>0){
-       try{release.await();}catch(InterruptedException stop){interrupted.incrementAndGet();}
-     }
-   });
-   for(int i=0;i<4;i++)store.submit(new Request("block",i,q,2,null,null));
-   var worker=new Worker(store,tasks,q,new Worker.Options(2,true,250,20,500));
-   var polling=Thread.startVirtualThread(worker::run);
-   try{
-     waitFor(()->interrupted.get()==2);
-     assertEquals(2,calls.get());
-     assertTrue(redis.execInContainer("redis-cli","XPENDING","it:stream:slow","taskflow").getStdout().startsWith("2"));
-   }finally{worker.close();release.countDown();polling.join(2000);}
-   assertFalse(polling.isAlive());
-   assertThrows(IllegalArgumentException.class,()->new Worker.Options(0,true,0,0,0));
- }
- @Test void fencesAndRestores()throws Exception{
-   String q="recover";
-   store.ensureGroup(q);
-   var id=store.submit(new Request("sample","data",q,2,null,null)).jobId();
-   var first=store.start(store.read(q,"a"),400,5000);
-   var premature=store.reclaim(q,"b",0);
-   assertNull(store.start(premature,400,5000));
-   assertTrue(store.renew(first,300));
-   var next=takeOver(q,"b",300);
-   var replacement=store.start(next,3000,5000);
-   assertEquals(2,replacement.context().attempt());
-   assertFalse(store.renew(first,500));
-   for(String outcome:java.util.List.of("SUCCEEDED","RETRY","PERMANENT"))
-      assertFalse(store.finish(first,outcome,"",1));
-   assertEquals(State.RUNNING,store.status(id).status());
-   assertTrue(store.finish(replacement,"SUCCEEDED","",0));
-   var last=store.submit(new Request("lost",1,q,1,null,null)).jobId();
-   store.read(q,"crash-before-grant");
-   var grant=store.start(store.reclaim(q,"new",0),100,200);
-   assertEquals(1,grant.context().attempt());
-   assertNull(store.start(takeOver(q,"final",110),300,300));
-   assertEquals(State.DEAD_LETTER,store.status(last).status());
- }
- static Delivery takeOver(String queue,String worker,long idle)throws InterruptedException{
-   var delivery=new java.util.concurrent.atomic.AtomicReference<Delivery>();
-   waitFor(()->{delivery.set(store.reclaim(queue,worker,idle));return delivery.get()!=null;});
-   return delivery.get();
- }
- @Test void legitimateLongWorkRenews()throws Exception{
-   var q="long";
-   var release=new java.util.concurrent.CountDownLatch(1);
-   var entered=new java.util.concurrent.CountDownLatch(1);
-   var id=store.submit(new Request("run",1,q,3,null,null)).jobId();
-   var worker=new Worker(store,new TaskRegistry().register("run",Integer.class,(v,c)->{entered.countDown();release.await();}),q,new Worker.Options(1,false,6000,500,450));
-   var poller=Thread.startVirtualThread(worker::run);
-   try{
-     assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
-     long start=System.nanoTime();
-     waitFor(()->System.nanoTime()-start>1100000000L);
-     assertNull(store.reclaim(q,"bad",450));
-     release.countDown();
-     waitFor(()->store.status(id).status()==State.SUCCEEDED);
-     assertEquals(1,store.status(id).attempt());
-   }finally{release.countDown();worker.close();poller.join(2000);}
- }
- @Test void telemetryAndRetention()throws Exception{
-   var q="monitored";
-   store.ensureGroup(q);
-   store.heartbeat(q,"active",0);
-   assertTrue(store.workers().stream().anyMatch(w->"active".equals(w.get("workerId"))));
-   var id=store.submit(new Request("run","private",q,1,"private",null)).jobId();
-   assertEquals(1,store.stats(q).get("ready").asInt());
-   var l=store.start(store.read(q,"active"),5000,5000);
-   assertEquals(1,store.stats(q).get("pending").asInt());
-   assertTrue(store.finish(l,"SUCCEEDED","",0));
-   assertEquals(0,store.stats(q).get("pending").asInt());
-   assertFalse(store.history(id).toString().contains("private"));
-   assertEquals(1,store.history(id).size());
-   long ttl=Long.parseLong(redis.execInContainer("redis-cli","TTL","it:jobs:"+id).getStdout().strip());
-   assertTrue(ttl>86000 && ttl<=86400);
- }
- @Test void compareSinks()throws Exception{
-   for(boolean unique:new boolean[]{false,true}){
-     java.util.Collection<String> sink=unique?new java.util.HashSet<>():new java.util.ArrayList<>();
-     RecoveryFixture.check(store,String.class,()->(report,context)->sink.add(report),"report-42","report-42",sink::size,unique?1:2,
-        java.nio.file.Path.of("target/recovery/"+(unique?"unique":"append")));
-   }
- }
- @Test void poisonAndWrongKeyTypes()throws Exception{
-   String q="poison";
-   store.ensureGroup(q);
-   redis.execInContainer("redis-cli","XADD","it:stream:poison","*","invalid","envelope");
-   assertNull(store.start(store.read(q,"reader"),1000,2000));
-   assertEquals(1,store.dead(q).size());
-   var id=store.submit(new Request("number","broken",q,5,null,null)).jobId();
-   var registry=new TaskRegistry().register("number",Integer.class,(i,c)->fail("Must reject malformed data"));
-   new Worker(store,registry,q).execute(store.start(store.read(q,"a"),1000,2000));
-   assertEquals(State.DEAD_LETTER,store.status(id).status());
-   redis.execInContainer("redis-cli","SET","it:delayed:wrong","not-a-set");
-   assertThrows(io.lettuce.core.RedisException.class,()->store.submit(new Request("task",1,"wrong",1,null,10L)));
-   assertEquals("0",redis.execInContainer("redis-cli","EXISTS","it:stream:wrong").getStdout().strip());
- }
- @Test void rejectedWriteAndCleanup()throws Exception{
-   try{
-     redis.execInContainer("redis-cli","CONFIG","SET","maxmemory","1");
-     assertThrows(io.lettuce.core.RedisException.class,()->store.submit(new Request("task",1,"oom",1,null,null)));
-   }finally{redis.execInContainer("redis-cli","CONFIG","SET","maxmemory","0");}
-   assertEquals("0",redis.execInContainer("redis-cli","EXISTS","it:stream:oom").getStdout().strip());
-   redis.execInContainer("redis-cli","XADD","it:dead:cleanup","1-0","reason","old");
-   var delayed=store.submit(new Request("task",1,"cleanup",2,null,31536000000L));
-   store.promote("cleanup");
-   assertTrue(store.dead("cleanup").isEmpty());
-   assertEquals(State.SCHEDULED,store.status(delayed.jobId()).status());
- }
- @Test void redisRestartsWithOutstandingDeliveries()throws Exception{
-   String q="restart";
-   store.ensureGroup(q);
-   var ids=new java.util.ArrayList<String>();
-   for(int i=0;i<40;i++)ids.add(store.submit(new Request("task",i,q,2,null,null)).jobId());
-   store.read(q,"old");
-   var shutdown=redis.execInContainer("redis-cli","SHUTDOWN","NOSAVE");
-   assertEquals(0,shutdown.getExitCode());
-   waitFor(()->{
-     try{return store.healthy();}catch(io.lettuce.core.RedisException unavailable){return false;}
-   });
-   assertEquals(39,store.stats(q).get("ready").asInt());
-   assertEquals(1,store.stats(q).get("pending").asInt());
-   var lease=store.start(store.reclaim(q,"new",0),2000,2000);
-   assertTrue(store.finish(lease,"SUCCEEDED","",0));
-   assertEquals(State.SUCCEEDED,store.status(ids.getFirst()).status());
- }
- @Test void immediate(){
-   var registry=new TaskRegistry();
-   var count=new AtomicInteger();
-   var id=store.submit(new Request("example","input")).jobId();
-   assertEquals(State.QUEUED,store.status(id).status());
-   registry.register("example",String.class,(data,ctx)->{
-     assertEquals("input",data);
-     assertEquals(State.RUNNING,store.status(id).status());
-     count.incrementAndGet();
-   });
-   var worker=new Worker(store,registry,"default");
-   var delivery=store.read("default","worker1");
-   worker.execute(store.start(delivery,5000,5000));
-   assertEquals(1,count.get());
-   assertEquals(State.SUCCEEDED,store.status(id).status());
-   assertNull(store.read("default","worker2"));
-   assertThrows(IllegalArgumentException.class,()->registry.register("example",String.class,(d,c)->count.incrementAndGet()));
-   assertThrows(IllegalArgumentException.class,()->new Request("bad type",1));
- }
+  static final GenericContainer<?> redis =
+      new GenericContainer<>(DockerImageName.parse(System.getProperty("taskflow.redis.image")))
+          .withExposedPorts(6379)
+          .withCreateContainerCmdModifier(
+              cmd ->
+                  java.util.Objects.requireNonNull(cmd.getHostConfig())
+                      .withPortBindings(
+                          new com.github.dockerjava.api.model.PortBinding(
+                              com.github.dockerjava.api.model.Ports.Binding.bindIp("127.0.0.1"),
+                              new com.github.dockerjava.api.model.ExposedPort(6379))))
+          .withCommand("sh", "-c", "while true; do redis-server --appendonly yes || exit 1; done");
+  static RedisStore store;
+
+  @BeforeAll
+  static void setup() {
+    redis.start();
+    store = new RedisStore("redis://" + redis.getHost() + ":" + redis.getMappedPort(6379), "it");
+  }
+
+  @AfterAll
+  static void stop() {
+    if (store != null) store.close();
+    redis.stop();
+  }
+
+  @Test
+  void dedupeAndReconciliation() throws Exception {
+    var r = new Request("send", "text", "emails", 3, "key", 0L);
+    var ids = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();
+    try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var futures =
+          java.util.stream.IntStream.range(0, 100)
+              .mapToObj(i -> pool.submit(() -> ids.add(store.submit(r).jobId())))
+              .toList();
+      for (var f : futures) f.get();
+    }
+    assertEquals(1, ids.size());
+    assertThrows(
+        Conflict.class,
+        () -> store.submit(new Request("send", "different", "emails", 3, "key", 0L)));
+    store.ensureGroup("emails");
+    var d = store.read("emails", "A");
+    assertNull(store.read("emails", "B"));
+    var l = store.start(d, 5000, 5000);
+    assertNull(store.start(d, 5000, 5000));
+    var stale =
+        new Lease(d, l.type(), l.payload(), new Context(d.jobId(), d.queue(), 1, "other", 0));
+    assertFalse(store.finish(stale, "FAILED", "", 0));
+    assertTrue(store.finish(l, "SUCCEEDED", "", 0));
+    assertTrue(store.finish(l, "SUCCEEDED", "", 0));
+    assertEquals(
+        "0",
+        redis
+            .execInContainer("redis-cli", "XPENDING", "it:stream:emails", "taskflow")
+            .getStdout()
+            .strip());
+  }
+
+  @Test
+  void concurrentPromotionRetryAndPoison() throws Exception {
+    String q = "scheduled";
+    var id = store.submit(new Request("bad", 1, q, 2, null, 300L)).jobId();
+    store.ensureGroup(q);
+    assertEquals(State.SCHEDULED, store.status(id).status());
+    assertEquals(0, store.promote(q));
+    waitFor(() -> !java.time.Instant.now().isBefore(store.status(id).scheduledAt()));
+    try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var a = pool.submit(() -> store.promote(q));
+      var b = pool.submit(() -> store.promote(q));
+      assertEquals(1, a.get() + b.get());
+    }
+    var first = store.start(store.read(q, "A"), 5000, 5000);
+    assertTrue(store.finish(first, "RETRY", "failed", 1));
+    assertEquals(State.RETRY_WAIT, store.status(id).status());
+    waitFor(() -> store.promote(q) == 1);
+    var second = store.start(store.read(q, "B"), 5000, 5000);
+    assertFalse(store.finish(first, "SUCCEEDED", "", 0));
+    assertEquals(2, second.context().attempt());
+    assertTrue(store.finish(second, "RETRY", "failed", 1));
+    assertEquals(State.DEAD_LETTER, store.status(id).status());
+    assertEquals(1, store.dead(q).size());
+    var invalid = store.submit(new Request("unknown", 1, q, 4, null, 0L));
+    new Worker(store, new TaskRegistry(), q).execute(store.start(store.read(q, "C"), 5000, 5000));
+    assertEquals(State.DEAD_LETTER, store.status(invalid.jobId()).status());
+    assertEquals(2, store.dead(q).size());
+    assertEquals(4000, new RetryPolicy(1000, 2, 5000, 0).delay(3, .5));
+  }
+
+  static void waitFor(java.util.function.BooleanSupplier condition) throws InterruptedException {
+    long end = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+    while (!condition.getAsBoolean()) {
+      if (System.nanoTime() > end) fail("Condition timed out");
+      Thread.sleep(10);
+    }
+  }
+
+  @Test
+  void boundIntakeDuringTimeout() throws Exception {
+    var q = "slow";
+    var calls = new AtomicInteger();
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var interrupted = new AtomicInteger();
+    var tasks =
+        new TaskRegistry()
+            .register(
+                "block",
+                Integer.class,
+                (value, ctx) -> {
+                  calls.incrementAndGet();
+                  while (release.getCount() > 0) {
+                    try {
+                      release.await();
+                    } catch (InterruptedException stop) {
+                      interrupted.incrementAndGet();
+                    }
+                  }
+                });
+    for (int i = 0; i < 4; i++) store.submit(new Request("block", i, q, 2, null, null));
+    var worker = new Worker(store, tasks, q, new Worker.Options(2, true, 250, 20, 500));
+    var polling = Thread.startVirtualThread(worker::run);
+    try {
+      waitFor(() -> interrupted.get() == 2);
+      assertEquals(2, calls.get());
+      assertTrue(
+          redis
+              .execInContainer("redis-cli", "XPENDING", "it:stream:slow", "taskflow")
+              .getStdout()
+              .startsWith("2"));
+    } finally {
+      worker.close();
+      release.countDown();
+      polling.join(2000);
+    }
+    assertFalse(polling.isAlive());
+    assertThrows(IllegalArgumentException.class, () -> new Worker.Options(0, true, 0, 0, 0));
+  }
+
+  @Test
+  void fencesAndRestores() throws Exception {
+    String q = "recover";
+    store.ensureGroup(q);
+    var id = store.submit(new Request("sample", "data", q, 2, null, null)).jobId();
+    var first = store.start(store.read(q, "a"), 400, 5000);
+    var premature = store.reclaim(q, "b", 0);
+    assertNull(store.start(premature, 400, 5000));
+    assertTrue(store.renew(first, 300));
+    var next = takeOver(q, "b", 300);
+    var replacement = store.start(next, 3000, 5000);
+    assertEquals(2, replacement.context().attempt());
+    assertFalse(store.renew(first, 500));
+    for (String outcome : java.util.List.of("SUCCEEDED", "RETRY", "PERMANENT"))
+      assertFalse(store.finish(first, outcome, "", 1));
+    assertEquals(State.RUNNING, store.status(id).status());
+    assertTrue(store.finish(replacement, "SUCCEEDED", "", 0));
+    var last = store.submit(new Request("lost", 1, q, 1, null, null)).jobId();
+    store.read(q, "crash-before-grant");
+    var grant = store.start(store.reclaim(q, "new", 0), 100, 200);
+    assertEquals(1, grant.context().attempt());
+    assertNull(store.start(takeOver(q, "final", 110), 300, 300));
+    assertEquals(State.DEAD_LETTER, store.status(last).status());
+  }
+
+  static Delivery takeOver(String queue, String worker, long idle) throws InterruptedException {
+    var delivery = new java.util.concurrent.atomic.AtomicReference<Delivery>();
+    waitFor(
+        () -> {
+          delivery.set(store.reclaim(queue, worker, idle));
+          return delivery.get() != null;
+        });
+    return delivery.get();
+  }
+
+  @Test
+  void legitimateLongWorkRenews() throws Exception {
+    var q = "long";
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var id = store.submit(new Request("run", 1, q, 3, null, null)).jobId();
+    var worker =
+        new Worker(
+            store,
+            new TaskRegistry()
+                .register(
+                    "run",
+                    Integer.class,
+                    (v, c) -> {
+                      entered.countDown();
+                      release.await();
+                    }),
+            q,
+            new Worker.Options(1, false, 6000, 500, 450));
+    var poller = Thread.startVirtualThread(worker::run);
+    try {
+      assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      long start = System.nanoTime();
+      waitFor(() -> System.nanoTime() - start > 1100000000L);
+      assertNull(store.reclaim(q, "bad", 450));
+      release.countDown();
+      waitFor(() -> store.status(id).status() == State.SUCCEEDED);
+      assertEquals(1, store.status(id).attempt());
+    } finally {
+      release.countDown();
+      worker.close();
+      poller.join(2000);
+    }
+  }
+
+  @Test
+  void telemetryAndRetention() throws Exception {
+    var q = "monitored";
+    store.ensureGroup(q);
+    store.heartbeat(q, "active", 0);
+    assertTrue(store.workers().stream().anyMatch(w -> "active".equals(w.get("workerId"))));
+    var id = store.submit(new Request("run", "private", q, 1, "private", null)).jobId();
+    assertEquals(1, store.stats(q).get("ready").asInt());
+    var l = store.start(store.read(q, "active"), 5000, 5000);
+    assertEquals(1, store.stats(q).get("pending").asInt());
+    assertTrue(store.finish(l, "SUCCEEDED", "", 0));
+    assertEquals(0, store.stats(q).get("pending").asInt());
+    assertFalse(store.history(id).toString().contains("private"));
+    assertEquals(1, store.history(id).size());
+    long ttl =
+        Long.parseLong(
+            redis.execInContainer("redis-cli", "TTL", "it:jobs:" + id).getStdout().strip());
+    assertTrue(ttl > 86000 && ttl <= 86400);
+  }
+
+  @Test
+  void compareSinks() throws Exception {
+    for (boolean unique : new boolean[] {false, true}) {
+      java.util.Collection<String> sink =
+          unique ? new java.util.HashSet<>() : new java.util.ArrayList<>();
+      RecoveryFixture.check(
+          store,
+          String.class,
+          () -> (report, context) -> sink.add(report),
+          "report-42",
+          "report-42",
+          sink::size,
+          unique ? 1 : 2,
+          java.nio.file.Path.of("target/recovery/" + (unique ? "unique" : "append")));
+    }
+  }
+
+  @Test
+  void poisonAndWrongKeyTypes() throws Exception {
+    String q = "poison";
+    store.ensureGroup(q);
+    redis.execInContainer("redis-cli", "XADD", "it:stream:poison", "*", "invalid", "envelope");
+    assertNull(store.start(store.read(q, "reader"), 1000, 2000));
+    assertEquals(1, store.dead(q).size());
+    var id = store.submit(new Request("number", "broken", q, 5, null, null)).jobId();
+    var registry =
+        new TaskRegistry()
+            .register("number", Integer.class, (i, c) -> fail("Must reject malformed data"));
+    new Worker(store, registry, q).execute(store.start(store.read(q, "a"), 1000, 2000));
+    assertEquals(State.DEAD_LETTER, store.status(id).status());
+    redis.execInContainer("redis-cli", "SET", "it:delayed:wrong", "not-a-set");
+    assertThrows(
+        io.lettuce.core.RedisException.class,
+        () -> store.submit(new Request("task", 1, "wrong", 1, null, 10L)));
+    assertEquals(
+        "0", redis.execInContainer("redis-cli", "EXISTS", "it:stream:wrong").getStdout().strip());
+  }
+
+  @Test
+  void rejectedWriteAndCleanup() throws Exception {
+    try {
+      redis.execInContainer("redis-cli", "CONFIG", "SET", "maxmemory", "1");
+      assertThrows(
+          io.lettuce.core.RedisException.class,
+          () -> store.submit(new Request("task", 1, "oom", 1, null, null)));
+    } finally {
+      redis.execInContainer("redis-cli", "CONFIG", "SET", "maxmemory", "0");
+    }
+    assertEquals(
+        "0", redis.execInContainer("redis-cli", "EXISTS", "it:stream:oom").getStdout().strip());
+    redis.execInContainer("redis-cli", "XADD", "it:dead:cleanup", "1-0", "reason", "old");
+    var delayed = store.submit(new Request("task", 1, "cleanup", 2, null, 31536000000L));
+    store.promote("cleanup");
+    assertTrue(store.dead("cleanup").isEmpty());
+    assertEquals(State.SCHEDULED, store.status(delayed.jobId()).status());
+  }
+
+  @Test
+  void redisRestartsWithOutstandingDeliveries() throws Exception {
+    String q = "restart";
+    store.ensureGroup(q);
+    var ids = new java.util.ArrayList<String>();
+    for (int i = 0; i < 40; i++)
+      ids.add(store.submit(new Request("task", i, q, 2, null, null)).jobId());
+    store.read(q, "old");
+    var shutdown = redis.execInContainer("redis-cli", "SHUTDOWN", "NOSAVE");
+    assertEquals(0, shutdown.getExitCode());
+    waitFor(
+        () -> {
+          try {
+            return store.healthy();
+          } catch (io.lettuce.core.RedisException unavailable) {
+            return false;
+          }
+        });
+    assertEquals(39, store.stats(q).get("ready").asInt());
+    assertEquals(1, store.stats(q).get("pending").asInt());
+    var lease = store.start(store.reclaim(q, "new", 0), 2000, 2000);
+    assertTrue(store.finish(lease, "SUCCEEDED", "", 0));
+    assertEquals(State.SUCCEEDED, store.status(ids.getFirst()).status());
+  }
+
+  @Test
+  void pauseAndReplay() {
+    var q = "pause";
+    store.ensureGroup(q);
+    var id = store.submit(new Request("task", 1, q, 2, null, null)).jobId();
+    var delivery = store.read(q, "A");
+    store.pause(q, true);
+    assertTrue(store.paused(q));
+    assertNull(store.start(delivery, 1000, 1000));
+    assertEquals(0, store.status(id).attempt());
+    store.pause(q, false);
+    var grant = store.start(delivery, 1000, 1000);
+    assertTrue(store.finish(grant, "PERMANENT", "invalid_task", 0));
+    var newId = store.replay(id, "replay").jobId();
+    assertEquals(newId, store.replay(id, "replay").jobId());
+    assertNotEquals(id, newId);
+    assertEquals(id, store.status(newId).originalJobId());
+    assertEquals(0, store.status(newId).attempt());
+    assertEquals(State.DEAD_LETTER, store.status(id).status());
+  }
+
+  @Test
+  void directClientSharesScopeAndValidation() {
+    try (var sdk =
+        new io.github.thuantran161.taskflow.sdk.TaskFlowClient(
+            "redis://" + redis.getHost() + ":" + redis.getMappedPort(6379), "it")) {
+      var a = new Request("task", java.util.Map.of("b", 1, "a", 2), "shared", 2, "client", 0L);
+      var b = new Request("task", java.util.Map.of("a", 2, "b", 1), "shared", 2, "client", 0L);
+      var id = sdk.submit(a).jobId();
+      assertEquals(id, store.submit(b).jobId());
+      assertEquals(State.QUEUED, sdk.status(id).status());
+      assertThrows(
+          IllegalArgumentException.class, () -> sdk.submit(new Request("big", "a".repeat(65536))));
+    }
+  }
+
+  @Test
+  void immediate() {
+    var registry = new TaskRegistry();
+    var count = new AtomicInteger();
+    var id = store.submit(new Request("example", "input")).jobId();
+    assertEquals(State.QUEUED, store.status(id).status());
+    registry.register(
+        "example",
+        String.class,
+        (data, ctx) -> {
+          assertEquals("input", data);
+          assertEquals(State.RUNNING, store.status(id).status());
+          count.incrementAndGet();
+        });
+    var worker = new Worker(store, registry, "default");
+    var delivery = store.read("default", "worker1");
+    worker.execute(store.start(delivery, 5000, 5000));
+    assertEquals(1, count.get());
+    assertEquals(State.SUCCEEDED, store.status(id).status());
+    assertNull(store.read("default", "worker2"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> registry.register("example", String.class, (d, c) -> count.incrementAndGet()));
+    assertThrows(IllegalArgumentException.class, () -> new Request("bad type", 1));
+  }
 }

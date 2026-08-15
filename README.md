@@ -1,47 +1,134 @@
 # TaskFlow
 
-A Java 21 framework for distributing background jobs across independent workers using Redis Streams.
+Run background jobs on independent Java 21 workers using Redis Streams. Submit through HTTP or a Java client, track attempts, schedule retries and inspect dead letters. Workers use renewable execution grants to reject outcomes from superseded owners.
 
-**Phase 0 · Build and infrastructure.** The Maven modules, dependency checks and local Redis environment are ready for development. Submission, job execution, scheduling and the HTTP API are planned. There is no application server to start yet.
+[English spec](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) · [Failure scenarios](Docs/failure-scenarios/README.md) · [Measurements](Docs/benchmarks/README.md) · [Decisions](#design-decisions)
 
-[English specification](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) · [Design decisions](#design-decisions)
+## Run the recovery demo
 
-## Verify the build
-
-Use JDK 21 and Maven 3.9.x. The verified toolchain is Temurin 21.0.13.1 and Maven 3.9.11. The first build needs access to Maven Central. The Phase 0 Java checks run without Docker.
+Install JDK 21, Maven 3.9.x, Node.js 20+ and Docker with Linux containers and Compose v2 or later. Start Docker. The first build downloads dependencies and test images. Node is used for the local command-line scripts, while the runtime is Java.
 
 ```sh
-mvn --version
 mvn clean verify
+node scripts/demo.mjs
 ```
 
-On Windows, `scripts\verify.cmd` runs the same build with a repository-local Maven cache. It selects the unpacked distributions in `.tools/jdk-21.0.13.1+2` and `.tools/apache-maven-3.9.11` when present and otherwise uses your environment. These local tools are ignored by Git. The script leaves the caller's Java and Maven settings unchanged.
+On Windows, `scripts\verify.cmd` can use local distributions in `.tools/jdk-21.0.13.1+2` and `.tools/apache-maven-3.9.11`. This script keeps Maven's cache under `.tools/` and changes the environment only for the build. Use Java 21 on PATH for the host-side Java examples and benchmarks.
 
-The reactor builds a parent and eight modules. Maven Enforcer checks the toolchain, dependency convergence and core isolation. Compilation treats warnings as errors. JUnit checks module edges and test scopes. Surefire runs `*Test` during test. Failsafe is configured for future `*IT` integration tests during verify.
+The demo creates a unique Compose project with Redis, an API, three workers and a scheduler. It waits for CSV publication, kills a worker before ACK, verifies 1,000 job IDs and files, tests 100 concurrent submissions using one key and exercises retry, DLQ and delayed delivery. It removes its dedicated volumes at exit. [Recorded demo](Docs/failure-scenarios/demo.json).
 
-## Verify Redis independently
+## Keep a stack running
 
-Use Docker with Linux containers and Compose v2 or newer. From the repository root, run the disposable check in PowerShell.
+Build first. The containers mount the compiled classes and dependency directories read-only. Stop the stack before cleaning build outputs.
+
+```sh
+docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml up -d --wait --scale worker=3
+docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml port api 8080
+```
+
+Use the printed loopback address below. Allow time for the JVMs to initialize. Check `GET /actuator/health` before submitting. This PowerShell example gets the address automatically.
 
 ```powershell
-docker compose config --quiet
-.\scripts\verify-redis.ps1
+$address = docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml port api 8080
+$base = "http://$address/api/v1"
+$body = @{
+  taskType = 'report.generate'
+  payload = @{ name = 'sample'; rows = 500 }
+  idempotencyKey = 'sample-report-1'
+} | ConvertTo-Json
+$job = Invoke-RestMethod -Method Post -Uri "$base/jobs" -ContentType application/json -Body $body
+Invoke-RestMethod "$base/jobs/$($job.jobId)"
+docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml exec -T worker cat "/reports/$($job.jobId).csv"
 ```
 
-The script compares the Compose image with Maven's test image, creates a uniquely named stack, checks the loopback port, health, AOF and memory settings, then writes a key and reads it after recreating the container. It removes that stack and its volume on exit. A clean recreation checks persistence across restart. It does not simulate sudden power loss.
-
-For a persistent local instance, use these commands instead.
+Wait for SUCCEEDED before reading the file. The sample reports the count, sum and mean of integers 1 through rows. File identity uses job ID. To stop only this stack and preserve its named volumes, run
 
 ```sh
-docker compose -p taskflow-dev up -d --wait redis
-docker compose -p taskflow-dev port redis 6379
-docker compose -p taskflow-dev exec -T redis redis-cli PING
-docker compose -p taskflow-dev down
+docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml down
 ```
 
-Expect `PONG`. The host port is assigned dynamically on 127.0.0.1. Copy `.env.example` to `.env` only to override defaults. Choose a distinct project name for each concurrent checkout. The final command preserves the named volume.
+## HTTP contract
 
-Redis 7.4.12 is pinned by digest in Compose and the parent POM. Update both together. This unauthenticated loopback setup is for trusted local development. AOF uses every-second fsync, so a crash may lose recent writes. The 128 MiB Redis memory budget uses noeviction. Writes may fail under pressure. Leave additional memory for the Redis process and persistence.
+| Request | Behavior |
+| --- | --- |
+| POST /api/v1/jobs | Returns 202 and jobId. Fields are taskType, payload, optional queue, maxAttempts, idempotencyKey and delayMs |
+| POST /api/v1/jobs/scheduled | Requires a positive delayMs, up to 365 days |
+| GET /api/v1/jobs/{id} | Status, counts, UTC timestamps, trace ID and sanitized failure category |
+| GET /api/v1/queues/{queue}/stats | Ready, pending, scheduled, retry and dead counts |
+| GET /api/v1/workers | Up to 1,000 recent worker records |
+| GET /actuator/health and /actuator/prometheus | Per-process health and low-cardinality metrics |
+
+Names use ASCII letters, digits, dots, underscores and hyphens, maximum 64 characters, starting with a letter or digit. HTTP bodies are limited to 96 KiB. Normalized JSON payloads are limited to 64 KiB. Attempts default to three including the first and are limited to 100. Identical live keys within one namespace, application, queue and type return the same ID. Changed input returns 409. Invalid input returns 400, missing status 404, oversized body 413, Redis failure 503. Retry ambiguous submissions with the same key.
+
+## Java client and handlers
+
+Use the SDK and core modules on a trusted network. The example assumes TASKFLOW_REDIS_URI points at this project's Redis service.
+
+```java
+import io.github.thuantran161.taskflow.core.Jobs.Request;
+import io.github.thuantran161.taskflow.sdk.TaskFlowClient;
+import java.util.Map;
+
+try (var client = new TaskFlowClient(System.getenv("TASKFLOW_REDIS_URI"), "taskflow")) {
+    var job = client.submit(new Request("report.generate",
+        Map.of("name", "sample", "rows", 500), "default", 3, "sample-report-1", 0L));
+    System.out.println(client.status(job.jobId()));
+}
+```
+
+Register typed handlers before starting a worker. [ReportWorker](taskflow-examples/src/main/java/io/github/thuantran161/taskflow/examples/ReportWorker.java) shows the complete lifecycle, including a shutdown hook. Register the same types on all consumers of one queue. Unknown types and malformed input are permanent failures. Give each additional queue its own workers and scheduler.
+
+## Local tools
+
+For host processes, start just Redis and set TASKFLOW_REDIS_URI to its actual loopback address. Never point the demo at a shared production database.
+
+```powershell
+docker compose -p taskflow-dev up -d --wait redis
+$address = docker compose -p taskflow-dev port redis 6379
+$env:TASKFLOW_REDIS_URI = "redis://$address"
+```
+
+Run each long-lived role in its own terminal with the same environment. The CLI inherits Java from PATH.
+
+```sh
+node scripts/taskflow.mjs api
+node scripts/taskflow.mjs worker
+node scripts/taskflow.mjs scheduler
+node scripts/taskflow.mjs stats default
+node scripts/taskflow.mjs dead default
+node scripts/taskflow.mjs status JOB_ID
+node scripts/taskflow.mjs history JOB_ID
+node scripts/taskflow.mjs pause default
+node scripts/taskflow.mjs resume default
+node scripts/taskflow.mjs replay JOB_ID REPLAY_KEY
+```
+
+Pausing stops grants while existing executions may renew. In-flight reads can remain pending until recovery. Replaying a retained dead letter creates a linked job with a new attempt budget. Reuse the same replay key for an uncertain replay request. To stop the Redis-only stack, use `docker compose -p taskflow-dev down`.
+
+## Runtime configuration
+
+Set variables on the corresponding process. The Compose demo supplies its own settings in compose.demo.yml. The Redis-only Compose file uses .env.example for port and memory overrides.
+
+| Variable | Default |
+| --- | --- |
+| TASKFLOW_REDIS_URI | redis://127.0.0.1:6379 |
+| TASKFLOW_NAMESPACE / TASKFLOW_APPLICATION / TASKFLOW_QUEUE | taskflow / default / default |
+| TASKFLOW_CONCURRENCY / TASKFLOW_VIRTUAL | 4 / false |
+| TASKFLOW_LEASE_MS / TASKFLOW_TIMEOUT_MS / TASKFLOW_GRACE_MS | 10000 / 60000 / 10000 |
+| TASKFLOW_RETRY_MS / TASKFLOW_MULTIPLIER / TASKFLOW_RETRY_CAP_MS / TASKFLOW_JITTER | 1000 / 2 / 60000 / 0.2 |
+| TASKFLOW_DLQ | true |
+| TASKFLOW_SUCCESS_TTL_MS / TASKFLOW_DEDUPE_TTL_MS / TASKFLOW_FAILURE_TTL_MS | 86400000 / 86400000 / 604800000 |
+| TASKFLOW_METRICS_HOST / TASKFLOW_METRICS_PORT | 127.0.0.1 / 0 (disabled on host worker and scheduler) |
+| SERVER_ADDRESS / SERVER_PORT | 127.0.0.1 / 8080 (API) |
+| TASKFLOW_REPORT_DIR | target/reports |
+
+## Operational limits
+
+- Single Redis instance and one consumer group per queue. No cross-region or Redis Cluster support. Use one namespace and consistent retention settings across processes. The scheduler promotes up to 64 jobs and removes up to 100 expired DLQ entries per pass.
+- Redis AOF every second can lose recent writes on crash. The admission check reserves approximately 10% of configured Redis memory for existing work. Monitor rejected writes and memory. Lua isolates concurrent operations but cannot roll back arbitrary runtime errors. Reconcile unknown outcomes against the job state.
+- A grant counts as an attempt. Its lease protects Redis state only. A handler may run multiple times and must make external effects idempotent. Timeouts request interruption. Handlers that ignore it continue to consume capacity. Set a queue's deadlines to suit its workload.
+- Trust the local Redis network. Management and demo services have no user authentication. Keep them behind loopback or a secured private network. Avoid sensitive payloads. No application should depend on the optional recovery fixture.
+- Test the build with Docker running. Use `mvn test` for the fast module checks and `mvn verify` for the full Testcontainers suite. The standalone Redis configuration check is `scripts/verify-redis.ps1`.
 
 ## Module boundaries
 
@@ -56,7 +143,7 @@ Redis 7.4.12 is pinned by digest in Compose and the parent POM. Update both toge
 | taskflow-examples | Example producers and worker bootstrap | core, sdk, worker |
 | taskflow-tests | Reactor-only verification | All runtime modules in test scope |
 
-Runtime libraries will be added to their owning modules as features land. The planned handler recovery fixture is optional. No runtime module depends on the verification harness.
+The handler recovery fixture is optional. No runtime module depends on the verification harness.
 
 ## Design decisions
 
@@ -69,7 +156,3 @@ Runtime libraries will be added to their owning modules as features land. The pl
 - [007 · Bound completed data without expiring active jobs](Docs/decisions/ADR-007-data-retention.md)
 - [008 · Reserve capacity before reading](Docs/decisions/ADR-008-concurrency-model.md)
 - [009 · Keep domain contracts independent of runtime adapters](Docs/decisions/ADR-009-module-dependencies.md)
-
-## Next milestone
-
-Phase 1 will submit an immediate job, dispatch a typed handler in a separate worker and verify the transition from QUEUED through RUNNING to SUCCEEDED against a real Redis instance.

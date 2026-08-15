@@ -1,0 +1,46 @@
+x-role: &role
+  image: eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+  depends_on:
+    redis:
+      condition: service_healthy
+  working_dir: /app
+  entrypoint: ["java", "-XX:ActiveProcessorCount=2", "-Xmx192m", "-cp", "classes:lib/*"]
+  stop_grace_period: 20s
+  ports:
+    - "127.0.0.1::8080"
+
+x-settings: &settings
+  TASKFLOW_REDIS_URI: redis://redis:6379
+  TASKFLOW_METRICS_HOST: 0.0.0.0
+  TASKFLOW_METRICS_PORT: 8080
+  TASKFLOW_QUEUE: default
+
+services:
+  api:
+    <<: *role
+    environment:
+      <<: *settings
+      SERVER_ADDRESS: 0.0.0.0
+    command: ["io.github.thuantran161.taskflow.server.TaskFlowServer"]
+    volumes:
+      - ./taskflow-server/target:/app:ro
+  worker:
+    <<: *role
+    environment:
+      <<: *settings
+      TASKFLOW_REPORT_DIR: /reports
+      TASKFLOW_JITTER: "0"
+      TASKFLOW_LEASE_MS: "2500"
+    command: ["io.github.thuantran161.taskflow.examples.ReportWorker"]
+    volumes:
+      - ./taskflow-examples/target:/app:ro
+      - reports:/reports
+  scheduler:
+    <<: *role
+    environment: *settings
+    command: ["io.github.thuantran161.taskflow.scheduler.Scheduler"]
+    volumes:
+      - ./taskflow-scheduler/target:/app:ro
+
+volumes:
+  reports:

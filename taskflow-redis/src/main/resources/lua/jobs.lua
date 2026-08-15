@@ -69,8 +69,16 @@ if op=='submit' then
    end
  end
  if call('EXISTS',job)==1 then return id end
+ -- Keep headroom for in-flight outcomes on the dedicated queue instance.
+ local memory=call('INFO','memory')
+ local used=tonumber(string.match(memory,'used_memory:(%d+)'))
+ local cap=tonumber(string.match(memory,'maxmemory:(%d+)'))
+ if cap and used and cap>0 and used+#ARGV[6]>=cap*0.90 then
+   return redis.error_reply('BUSY TaskFlow admission limit')
+ end
  call('HSET',job,'jobId',id,'queue',q,'taskType',ARGV[5],'payload',ARGV[6],'maxAttempts',ARGV[7],
    'createdAt',now,'traceId',ARGV[8],'attempt',0,'executionVersion',0)
+ if ARGV[12]~='' then call('HSET',job,'originalJobId',ARGV[12]) end
  if mapping~='' then
    call('HSET',mapping,'job',id,'fingerprint',ARGV[10])
    call('HSET',job,'dedupe',mapping)
@@ -116,6 +124,7 @@ local function record(status,reason)
    durationMs=now-tonumber(get('startedAt')),outcome=status,reason=reason}))
  call('LTRIM',history,0,19)
 end
+if op=='start' and call('EXISTS',p..'paused:'..q)==1 then return nil end
 local state=get('status')
 local exhausted=false
 if op=='start' then

@@ -5,3 +5,7 @@
 *.yml text eol=lf
 *.sh text eol=lf
 *.cmd text eol=crlf
+
+*.lua text eol=lf
+*.mjs text eol=lf
+*.csv text eol=lf

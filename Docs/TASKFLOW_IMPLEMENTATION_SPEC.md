@@ -8,7 +8,7 @@
 > **Core infrastructure:** Redis Streams\
 > **Build system:** Maven\
 > **Deployment:** Docker Compose\
-> **Status:** Phase 0 verified. Phase 1 is next. See the [build guide](../README.md).
+> **Status:** Phases 0–8 implemented and verified locally. See the [build guide](../README.md).
 >
 > This document is the source of truth for implementation. Read it
 > before changing code. Implement in small, testable phases; do not
@@ -1145,30 +1145,34 @@ afterward. These extensions are outside the portfolio release criteria.
 
 The first portfolio-ready release is done only when:
 
--   [ ] Java 21 Maven project builds cleanly.
--   [ ] Core does not depend on Spring Boot.
--   [ ] Producer can submit immediate jobs.
--   [ ] Worker processes can execute registered handlers.
--   [ ] Job state can be queried.
--   [ ] Redis Streams consumer groups are used correctly.
--   [ ] Retry with backoff works.
--   [ ] Dead-letter handling works.
--   [ ] Delayed scheduling works.
--   [ ] Stale pending jobs can be reclaimed.
--   [ ] Producer idempotency works atomically.
--   [ ] Worker shutdown is graceful.
--   [ ] Integration and failure-injection tests pass.
--   [ ] Metrics and structured logs are available.
--   [ ] Docker Compose demo works from a clean checkout.
--   [ ] Benchmark results are reproducible and honestly reported.
--   [ ] Architecture, delivery semantics and limitations are documented.
--   [ ] Expired workers cannot mutate outcomes or ACK newer work.
--   [ ] Timeout, saturation, retention and memory pressure tests pass.
--   [ ] Direct SDK and HTTP submissions share validation and dedupe rules.
--   [ ] Submission, execution, recovery and status queries work without the section 12.5 fixture.
--   [ ] All nine ADRs and five demonstrations are documented.
+-   [x] Java 21 Maven project builds cleanly.
+-   [x] Core does not depend on Spring Boot.
+-   [x] Producer can submit immediate jobs.
+-   [x] Worker processes can execute registered handlers.
+-   [x] Job state can be queried.
+-   [x] Redis Streams consumer groups are used correctly.
+-   [x] Retry with backoff works.
+-   [x] Dead-letter handling works.
+-   [x] Delayed scheduling works.
+-   [x] Stale pending jobs can be reclaimed.
+-   [x] Producer idempotency works atomically.
+-   [x] Worker shutdown is graceful.
+-   [x] Integration and failure-injection tests pass.
+-   [x] Metrics and structured logs are available.
+-   [x] Docker Compose demo works from a clean checkout.
+-   [x] Benchmark results are reproducible and honestly reported.
+-   [x] Architecture, delivery semantics and limitations are documented.
+-   [x] Expired workers cannot mutate outcomes or ACK newer work.
+-   [x] Timeout, saturation, retention and memory pressure tests pass.
+-   [x] Direct SDK and HTTP submissions share validation and dedupe rules.
+-   [x] Submission, execution, recovery and status queries work without the section 12.5 fixture.
+-   [x] All nine ADRs and five demonstrations are documented.
 
 ------------------------------------------------------------------------
+
+### Implementation notes
+
+See the [runbook](../README.md), [phase record](implementation.md), [failure scenarios](failure-scenarios/README.md) and [measurements](benchmarks/README.md). Early API sketches describe the design target. The implementation uses Jobs.Request, TaskRegistry.register and TaskFlowClient. Handlers return normally on success and throw on failure. SDK and API share the RedisStore submission path. One Lua resource shares guards across operations. Each worker process applies a timeout to its queue. Use separate queues for different deadlines. The optional recovery fixture is test-only. Verification covers standalone Redis locally. Redis Cluster and production authentication remain outside scope.
 
 ## 17. Engineering rules for the coding agent
 
@@ -1220,7 +1224,7 @@ observed.
 
 ------------------------------------------------------------------------
 
-## 18. First instruction to the coding agent
+## 18. Original bootstrap instructions (completed)
 
 Start with **Phase 0 only**.
 

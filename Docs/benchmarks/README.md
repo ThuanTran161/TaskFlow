@@ -16,3 +16,7 @@ Wall time spans submission through client observation of every terminal status. 
 This short sequential run measures the whole local pipeline. The single producer, loopback round trips, JVM warm-up and shared CPU can limit throughput. More workers can add overhead once the handler is no longer the bottleneck. Avoid inferring sustained capacity, maximum throughput, or a universal thread-mode winner from one sample per cell.
 
 The two recovery JSON files are captured separately from the JUnit fixture. They are functional checks, not part of the timing matrix.
+
+## Measured runs
+
+[Phase 7](results.csv) is the baseline. [Phase 8](release.csv) adds the Lua script cache, admission headroom and pause check. Both runs use the same settings. Each file covers 24 cases and 3,840 measured jobs without retries or failures. The short runs vary, so changes cannot be attributed to any single modification. In the second run the I/O case with platform threads measured 157.47, 289.55, 459.59 and 428.57 jobs/s for 1, 2, 4 and 8 workers. The four-worker p95 was 42 ms. The eight-worker p95 was 29 ms, despite lower observed throughput.
