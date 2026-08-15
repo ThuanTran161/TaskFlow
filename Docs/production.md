@@ -4,16 +4,19 @@ This release supports an authenticated HTTP boundary, trusted Java clients, one 
 
 ## 1. Build and reuse
 
-Use Java 21, Maven 3.9.x and Docker with Linux containers. Run these commands from the root. The last command validates the installed SDK independently of the reactor.
+Use Java 21, Maven 3.9.x, Node 20+ and local Docker with Linux containers. Run these commands from the root. [Đánh giá triển khai](production-readiness.vi.md) records the local checks and remaining deployment work.
 
 ```sh
 mvn clean install
 node scripts/check-auth.mjs
 node scripts/demo.mjs
-mvn -f samples/consumer/pom.xml compile
+mvn -f samples/consumer/pom.xml clean package
+node scripts/check-release.mjs
 ```
 
-To keep other projects' Maven caches untouched, pass `"-Dmaven.repo.local=ABSOLUTE_PATH_TO_TASKFLOW/.tools/repository"` to both Maven commands. Replace the placeholder with the real absolute path. The [standalone example](../samples/consumer/pom.xml) imports dependency management and declares only taskflow-sdk. Review BOM alignment before importing into an existing application. For a shared release publish the parent and runtime artifacts to a controlled Maven registry under an immutable release version. The current 0.1.0-SNAPSHOT is for local integration.
+To keep other projects' Maven caches untouched, pass `"-Dmaven.repo.local=ABSOLUTE_PATH_TO_TASKFLOW/.tools/repository"` to both Maven commands. Replace the placeholder with the real absolute path. The [standalone example](../samples/consumer/pom.xml) imports dependency management, declares taskflow-sdk and provides a runtime logger. Review BOM alignment before importing into an existing application. For a shared release publish the parent and runtime artifacts to a controlled Maven registry under an immutable release version. The current 0.1.0-SNAPSHOT is for local integration.
+
+The [release rehearsal](../scripts/check-release.mjs) builds all three runtime targets. It uses disposable credentials, a private test network and loopback host ports. It submits reports through authenticated HTTP and the packaged Java consumer, stops the worker and Redis, checks probes and submission failures, restarts Redis, drains outstanding jobs and checks a separate snapshot restore. It removes only its own containers, volumes and network. The CSV directory is temporary. This test does not establish report storage durability, abrupt power-loss behavior, production recovery objectives or readiness of a separate deployment.
 
 ### Deployment images
 
@@ -38,7 +41,9 @@ Build from freshly verified artifacts. Runtime UID and GID are 10001. Mount a wr
 | POST /api/v1/jobs and /api/v1/jobs/scheduled | jobs.write |
 | GET /api/v1/jobs/{id} | jobs.read |
 | GET /api/v1/workers, /api/v1/queues/{queue}/stats and /actuator/prometheus | ops.read |
-| GET /actuator/health | No token, restrict at the network boundary |
+| GET /actuator/health, /actuator/health/liveness and /actuator/health/readiness | No token, restrict at the network boundary |
+
+Use `/actuator/health/liveness` for API process restarts. Use `/actuator/health/readiness` for traffic routing. With the API running and Redis unavailable, expect 200 from liveness and 503 from readiness and aggregate health. The Redis check also rejects a standby region. Readiness does not validate scheduler or worker capacity, available memory or external effects. Monitor queue age, rejected work and worker heartbeats separately. Worker and scheduler management servers expose only the aggregate health path.
 
 Workers and schedulers expose no listener unless TASKFLOW_METRICS_PORT is positive. When enabled outside demo mode, pass a separate randomly generated TASKFLOW_METRICS_TOKEN of at least 32 characters. Scrape with an Authorization Bearer header over a private protected link. Their basic health endpoints remain unauthenticated.
 
@@ -116,6 +121,9 @@ STOMP clients set the subscription ID to the exact destination. Subscribe to `/t
 
 - Set `TASKFLOW_MAX_OUTSTANDING` consistently on all producers including the API, SDK, replay tools and scheduler. Lua checks duplicates before counting ready, pending, scheduled and retry work. Zero disables this per-queue limit. Older or differently configured writers can bypass it. Reserve space for future jobs and monitor Redis memory separately.
 - On HTTP 429, honor Retry-After (one second minimum), add jitter and reuse the idempotency key. The SDK throws `Jobs.QueueFull`. Cron stops admission for that tick and continues promoting due work. Monitor `taskflow_admission_rejected_total`.
-- With `TASKFLOW_ADAPTIVE=true`, start at `TASKFLOW_CONCURRENCY` (default 4). About once per second, halve the worker limit on timeout, Redis read or renewal pressure, or CPU at least 90%. Recover one slot on a saturated sample below 75% CPU. The floor is one. Existing jobs drain before new permits become available. CPU samples depend on host and container configuration. Compare queue age, downstream saturation and `taskflow_worker_capacity` before enabling broadly.
+- Workers now adapt by default. Set `TASKFLOW_ADAPTIVE=false` before upgrading to retain fixed intake. Use `TASKFLOW_MIN_CONCURRENCY` (default 1) and `TASKFLOW_CONCURRENCY` (default 4) with 1 ≤ minimum ≤ maximum ≤ 1024. An equal minimum and maximum fixes the limit. Choose the maximum against the downstream budget across **all replicas**. Eight workers at four permits can run 32 handlers. The queue rate limit and outstanding count remain separate controls.
+- The Java constructor `new Worker.Options(8, true, 60000, 10000, 10000, true, 2)` explicitly sets a two-to-eight range. The existing five-argument constructor reads the adaptive settings from the environment. The limit applies to `Worker.run()` including reclaim. Calling `execute(lease)` directly with an externally granted lease leaves admission and timers to the caller.
+- A saturated dependency can signal `throw new Jobs.DownstreamOverloaded()` from its handler. This consumes the current attempt, sets the sanitized reason `downstream_overloaded` and uses normal retry or DLQ handling. Generic retryable errors do not reduce concurrency on their own. Protect non-idempotent effects with `effectKey`.
+- Follow `taskflow_worker_capacity` against `taskflow_worker_capacity_min`, `taskflow_worker_capacity_max` and `taskflow_worker_active`. Counters `taskflow_capacity_{cpu,redis,timeout,downstream,recovery}_total` appear on the first corresponding limit change. Use one RedisStore per worker for separate gauges. Each worker's own permit count is independent. Heartbeats update every five seconds. The dashboard can miss short adjustments. Old workers show a dash. See [ADR 008](decisions/ADR-008-concurrency-model.md) for thresholds and recovery rules.
 - Deadlines run on a dedicated timer. Up to 16 threads renew leases. Heartbeat runs separately. Redis access still shares a connection and outages can invalidate leases. Check `taskflow_lease_renew_duration_seconds`, timeouts and recoveries. Allow at least the grace period plus Redis command timeout on shutdown. Handler interruption is cooperative.
 - Install a configured global OpenTelemetry SDK before opening TaskFlow, or attach a configured Java agent to each producer and worker. The application controls sampling and export. Producer and consumer spans include child spans for Redis scripts when recording. Only W3C traceparent is propagated, with the trace ID retained for lookup. No exporter ships with the runtime. The integration test uses an in-memory exporter. Verify collector delivery and redaction in staging.

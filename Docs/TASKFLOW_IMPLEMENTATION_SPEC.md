@@ -1261,8 +1261,16 @@ Validate the target deployment separately before release. See the [production ru
 ## 20. Admission and live operations
 
 - Separate deadline, renewal and heartbeat scheduling. Stop polling and drain active jobs within the grace period. Handlers must cooperate with interruption.
-- `TASKFLOW_ADAPTIVE=true` varies permits from one to `TASKFLOW_CONCURRENCY`. On pressure halve the limit and allow current jobs to drain. Increase by one on eligible healthy samples. Fixed capacity remains the default.
+- Both platform and virtual workers adapt by default. Start at `TASKFLOW_CONCURRENCY` (4) with a floor of `TASKFLOW_MIN_CONCURRENCY` (1). Set `TASKFLOW_ADAPTIVE=false` for fixed capacity. Reserve a permit before reading new work or reclaiming pending work.
+- A dedicated controller samples process CPU, peak active handlers, timeouts, Redis latency and explicit handler overload once a second. Halve admission on pressure and let active jobs drain. Recover gradually after two healthy windows with demand. `Jobs.DownstreamOverloaded` follows the existing retry and DLQ policy. See [ADR 008](decisions/ADR-008-concurrency-model.md).
+- Worker heartbeats expose the minimum, current limit, maximum and last adjustment through HTTP, SSE and STOMP. The dashboard shows current and maximum capacity. Active jobs may temporarily exceed the new limit during drain.
 - All producers of a queue must agree on `TASKFLOW_MAX_OUTSTANDING` (default zero). Redis checks duplicates first, then counts ready, pending, scheduled and retry work. A full queue returns HTTP 429 or SDK `Jobs.QueueFull`.
 - The dashboard at `/ops/index.html` uses SSE with `ops.read` for queue and worker data. Tracking one job requires `jobs.read`. STOMP at `/ws/ops` requires `ops.read` on upgrade and supports subscriptions and session-specific refresh. Snapshots may skip intermediate states. Redis remains authoritative.
 - With an installed OpenTelemetry SDK or Java agent, propagate W3C traceparent between submission and execution attempts. Exclude payloads, tokens and baggage from TaskFlow span attributes.
 - The [multi-producer load test](benchmarks/README.md) checks distinct job IDs and terminal outcomes, retries, p95 and p99. Repeat it on the deployment topology before setting limits. See the [diagrams](diagrams/TaskFlow.en.pdf).
+
+## 21. Release rehearsal
+
+Exercise the separately packaged consumer with all three Docker images. Check JWT permissions, CSV contents, queued work across a Redis restart, deduplication and a separate RDB restore. During a Redis outage the running API must report 200 for liveness and 503 for readiness, aggregate health and valid authenticated submissions. See the [runbook](production.md).
+
+Stop the worker and enqueue one job before the snapshot and one after it. After an orderly restart with AOF, both jobs must remain queued and finish when the worker returns. Restoring only the snapshot into a second Redis instance must recover the first job and its idempotency mapping and exclude the later job.

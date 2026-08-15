@@ -670,8 +670,16 @@ Cần kiểm chứng riêng trên hạ tầng đích trước khi triển khai. 
 ## 20. Kiểm soát tải và giám sát
 
 - Worker dành bộ hẹn giờ riêng cho timeout, gia hạn lease và heartbeat. Khi tắt, dừng nhận việc rồi chờ các job đang chạy trong thời gian cấu hình. Handler cần xử lý tín hiệu ngắt.
-- `TASKFLOW_ADAPTIVE=true` điều chỉnh số chỗ cấp phát từ 1 đến `TASKFLOW_CONCURRENCY`. Khi có dấu hiệu quá tải, giảm một nửa và để các job đang chạy hoàn tất. Khi đủ điều kiện, tăng mỗi lần một chỗ. Mặc định giữ giới hạn cố định.
+- Worker tự điều chỉnh mặc định cho cả platform thread và virtual thread. Mỗi worker bắt đầu ở mức trần `TASKFLOW_CONCURRENCY` (4), có thể giảm tới `TASKFLOW_MIN_CONCURRENCY` (1). Đặt `TASKFLOW_ADAPTIVE=false` để giữ mức cố định. Cả job mới lẫn job thu hồi đều phải giữ chỗ trước khi đọc.
+- Mỗi giây, một luồng độc lập kiểm tra tải CPU của tiến trình, số job chạy đồng thời cao nhất, timeout, độ trễ Redis và tín hiệu `Jobs.DownstreamOverloaded` từ handler. Khi quá tải, worker giảm một nửa số chỗ, giữ các job đang chạy rồi tăng dần sau hai khoảng đo ổn định nếu có nhu cầu. Tín hiệu quá tải từ handler dùng chính sách retry và DLQ hiện có. Xem [quy tắc chi tiết](decisions/ADR-008-concurrency-model.md).
+- API worker, SSE và STOMP cung cấp mức sàn, giới hạn hiện tại, mức trần và lý do thay đổi gần nhất qua heartbeat. Dashboard hiển thị giới hạn hiện tại và mức trần. Trong lúc giảm tải, số job đang chạy có thể tạm thời cao hơn giới hạn mới.
 - Mọi producer cùng hàng đợi phải đặt cùng `TASKFLOW_MAX_OUTSTANDING` (mặc định 0). Redis kiểm tra trùng trước khi đếm job sẵn sàng, đang chờ xác nhận và đang hẹn giờ hoặc thử lại. Khi đầy, API trả 429 và SDK báo `Jobs.QueueFull`.
 - Dashboard tại `/ops/index.html` dùng SSE để xem số liệu hàng đợi và worker với `ops.read`. Theo dõi riêng job cần `jobs.read`. STOMP tại `/ws/ops` yêu cầu `ops.read` khi nâng cấp HTTP, hỗ trợ đăng ký và yêu cầu cập nhật riêng cho phiên hiện tại. Các kênh này có thể bỏ qua trạng thái trung gian. Redis giữ trạng thái chính thức.
 - Khi ứng dụng cài OpenTelemetry SDK hoặc Java agent, nối span gửi việc với các lần thực thi bằng W3C traceparent. Không đưa payload, token hay baggage vào thuộc tính span của TaskFlow.
 - [Bài thử tải nhiều producer](benchmarks/README.md) kiểm tra số job duy nhất, trạng thái kết thúc, số lượt thử, p95 và p99. Chạy lại trên hạ tầng đích trước khi chọn giới hạn. Xem [sơ đồ](diagrams/TaskFlow.vi.pdf).
+
+## 21. Kiểm tra trước khi phát hành
+
+Chạy ứng dụng mẫu đã đóng gói độc lập với ba image Docker. Kiểm tra quyền JWT, nội dung CSV, khôi phục hàng đợi sau khi Redis khởi động lại, khóa chống trùng và dữ liệu trong bản sao RDB. Khi Redis dừng, API đang chạy phải trả 200 cho liveness, 503 cho readiness, health tổng hợp và yêu cầu tạo job hợp lệ đã xác thực. Xem [đánh giá triển khai](production-readiness.vi.md).
+
+Dừng worker, gửi một job trước và một job sau thời điểm sao lưu. Khi Redis khởi động lại có kiểm soát với AOF, cả hai job phải còn trong hàng đợi và hoàn tất khi worker chạy lại. Khi chỉ nạp bản sao RDB vào Redis thứ hai, phải tìm thấy job đầu cùng khóa chống trùng và xác nhận job gửi sau thời điểm sao lưu không có trong dữ liệu khôi phục.

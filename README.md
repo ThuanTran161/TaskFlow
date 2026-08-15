@@ -12,7 +12,7 @@ Run background jobs on independent Java 21 workers using Redis Streams. Submit t
 
 Read the [production runbook](Docs/production.md) for JWT scopes, Redis Cluster, planned regional handover, per-task timeouts, weighted priority, queue limits and cron. The bundled demo explicitly opts out of authentication and publishes loopback ports. Never use it as a public deployment.
 
-To embed the SDK, run `mvn clean install` and compile the [independent consumer](samples/consumer/pom.xml) with `mvn -f samples/consumer/pom.xml compile`. The [JDBC helper](taskflow-core/src/main/java/io/github/thuantran161/taskflow/core/JdbcEffects.java) supports transactional receipts for database effects.
+To embed the SDK, run `mvn clean install` and package the [independent consumer](samples/consumer/pom.xml) with `mvn -f samples/consumer/pom.xml clean package`. Run `node scripts/check-release.mjs` to exercise that JAR and the three runtime images against isolated Redis. See the [deployment assessment in Vietnamese](Docs/production-readiness.vi.md). The [JDBC helper](taskflow-core/src/main/java/io/github/thuantran161/taskflow/core/JdbcEffects.java) supports transactional receipts for database effects.
 
 ## Run the recovery demo
 
@@ -74,6 +74,7 @@ Outside the demo, send an RS256 bearer token. The API requires jobs.write to sub
 | GET /api/v1/jobs/{id}/events | SSE job snapshots until a terminal state with jobs.read |
 | GET /ws/ops | STOMP WebSocket upgrade with ops.read on the HTTP handshake |
 | GET /actuator/health and /actuator/prometheus | Per-process health and low-cardinality metrics |
+| GET /actuator/health/liveness and /actuator/health/readiness | API process health and traffic readiness respectively. Redis outages make readiness return 503 |
 
 Names use ASCII letters, digits, dots, underscores and hyphens, maximum 64 characters, starting with a letter or digit. HTTP bodies are limited to 96 KiB. Normalized JSON payloads are limited to 64 KiB. Attempts default to three including the first and are limited to 100. Identical live keys within one namespace, application, queue and type return the same ID. Changed input returns 409. Invalid input returns 400, missing status 404, oversized body 413, Redis failure 503. Retry ambiguous submissions with the same key.
 
@@ -136,6 +137,7 @@ Set variables on the corresponding process. The Compose demo supplies its own se
 | TASKFLOW_REDIS_URI | redis://127.0.0.1:6379 |
 | TASKFLOW_NAMESPACE / TASKFLOW_APPLICATION / TASKFLOW_QUEUE | taskflow / default / default |
 | TASKFLOW_CONCURRENCY / TASKFLOW_VIRTUAL | 4 / false |
+| TASKFLOW_ADAPTIVE / TASKFLOW_MIN_CONCURRENCY | true / 1 |
 | TASKFLOW_LEASE_MS / TASKFLOW_TIMEOUT_MS / TASKFLOW_GRACE_MS | 10000 / 60000 / 10000 |
 | TASKFLOW_RETRY_MS / TASKFLOW_MULTIPLIER / TASKFLOW_RETRY_CAP_MS / TASKFLOW_JITTER | 1000 / 2 / 60000 / 0.2 |
 | TASKFLOW_DLQ | true |
@@ -146,7 +148,9 @@ Set variables on the corresponding process. The Compose demo supplies its own se
 
 ## Operational limits
 
-Set `TASKFLOW_MAX_OUTSTANDING` consistently across producers to bound a queue. A full queue returns HTTP 429 with Retry-After or throws `Jobs.QueueFull`. Default 0 disables the count limit. The worker's optional `TASKFLOW_ADAPTIVE=true` adjusts admission up to `TASKFLOW_CONCURRENCY`. [Configuration, tracing and load tests](Docs/production.md#9-worker-tuning-and-traces).
+Workers automatically adjust how many jobs they accept at once. They start at `TASKFLOW_CONCURRENCY` and can reduce admission down to `TASKFLOW_MIN_CONCURRENCY`. Set `TASKFLOW_ADAPTIVE=false` to hold capacity fixed. Check **Limit / max** and **Last change** on the operations dashboard. A handler can throw `Jobs.DownstreamOverloaded` to request backoff when its dependency is saturated. Keep unrelated task types on separate worker pools if they need independent limits.
+
+Set `TASKFLOW_MAX_OUTSTANDING` consistently across producers to bound a queue. A full queue returns HTTP 429 with Retry-After or throws `Jobs.QueueFull`. Default 0 disables the count limit. [Configuration, tracing and load tests](Docs/production.md#9-worker-tuning-and-traces).
 
 - Standalone or Redis Cluster with one slot per namespace. Each priority lane uses a separate stream and consumer group. Multi-region operation requires a single writer and controlled infrastructure failover. Use one namespace and consistent retention settings across processes. The scheduler promotes up to 64 jobs and removes up to 100 expired DLQ entries per pass.
 - Redis AOF every second can lose recent writes on crash. The admission check reserves approximately 10% of configured Redis memory for existing work. Monitor rejected writes and memory. Lua isolates concurrent operations but cannot roll back arbitrary runtime errors. Reconcile unknown outcomes against the job state.
