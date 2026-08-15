@@ -34,6 +34,8 @@ class AccessPolicy {
               auth.requestMatchers(
                       HttpMethod.GET,
                       "/actuator/health",
+                      "/actuator/health/liveness",
+                      "/actuator/health/readiness",
                       "/ops/index.html",
                       "/ops/console.css",
                       "/ops/console.js")

@@ -2,8 +2,11 @@ package io.github.thuantran161.taskflow.server;
 
 import io.github.thuantran161.taskflow.core.Jobs.*;
 import io.github.thuantran161.taskflow.redis.RedisStore;
+import io.lettuce.core.RedisException;
 import java.util.*;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.*;
@@ -24,12 +27,15 @@ public class TaskFlowServer {
   }
 
   @Bean
-  org.springframework.boot.actuate.health.HealthIndicator redisHealth(RedisStore store) {
-    return () ->
-        (store.healthy()
-                ? org.springframework.boot.actuate.health.Health.up()
-                : org.springframework.boot.actuate.health.Health.down())
-            .build();
+  HealthIndicator taskflowRedis(RedisStore store) {
+    return () -> {
+      try {
+        return (store.healthy() ? Health.up() : Health.down()).build();
+      } catch (RedisException unavailable) {
+        // Return DOWN directly. An error dispatch can be rejected by the JWT filter.
+        return Health.down().build();
+      }
+    };
   }
 }
 

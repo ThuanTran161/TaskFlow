@@ -39,6 +39,11 @@ try {
     if(child.exitCode!==null)throw Error('Server stopped');
     await sleep(150);
   }
+  for(const suffix of ['','/liveness','/readiness']){
+    const probe=await fetch(base+'/actuator/health'+suffix);
+    assert.equal(probe.status,200);
+    assert.equal((await probe.json()).status,'UP');
+  }
   const post = bearer => fetch(base+'/api/v1/jobs',{method:'POST',headers:{'Content-Type':'application/json',
     ...(bearer?{Authorization:'Bearer '+bearer}:{})},body:JSON.stringify({taskType:'test',payload:1})});
   const get = (path,scope) => fetch(base+path,{headers:{Authorization:'Bearer '+token(scope)}});
