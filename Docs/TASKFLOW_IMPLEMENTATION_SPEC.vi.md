@@ -597,3 +597,27 @@ V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream 
 - [ ] Luồng gửi, xử lý, phục hồi và tra cứu chạy được khi không cài tiện ích mục 12.5.
 - [ ] Có đủ chín ADR và năm kịch bản demo.
 
+## 17. Quy tắc cho tác nhân lập trình
+
+1. Kiểm tra trước khi sửa, tránh ghi đè mù quáng.
+2. Tóm tắt hiện trạng, thay đổi nhỏ tiếp theo và rủi ro.
+3. Triển khai từng giai đoạn hoặc lát cắt chức năng.
+4. Biên dịch và kiểm thử sau mỗi thay đổi đáng kể.
+5. Không dùng hàm giả báo thành công.
+6. Phân loại, ghi log an toàn và báo lỗi rõ ràng.
+7. Không tuyên bố giao đúng một lần.
+8. Lưu kết quả hoặc lịch thử lại trước ACK.
+9. Giới hạn hàng đợi worker.
+10. Không tự thêm Kafka, Kubernetes, dashboard hay công nghệ ngoài phạm vi.
+11. Đo trước khi tối ưu.
+12. Không bịa số liệu.
+13. Giữ API nhỏ, định kiểu rõ ràng.
+14. Kiểm thử đồng thời và lỗi bên cạnh trường hợp thành công.
+15. Ghi quyết định quan trọng bằng ADR ngắn trong Docs/decisions/.
+16. Cập nhật đặc tả khi đổi thiết kế và giải thích lý do.
+17. Không commit bí mật, thông tin đăng nhập, cấu hình cục bộ hoặc dữ liệu người dùng thật.
+
+### Báo cáo sau mỗi giai đoạn
+
+Nêu phần đã làm, file và module chính, lệnh thực chạy, kết quả build/test quan sát được, rủi ro hoặc giới hạn còn lại và giai đoạn đề xuất tiếp theo. Không báo đạt nếu chưa chạy và xem kết quả.
+
