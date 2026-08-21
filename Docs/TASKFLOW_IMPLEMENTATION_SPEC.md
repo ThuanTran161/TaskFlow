@@ -1218,3 +1218,17 @@ observed.
 
 ------------------------------------------------------------------------
 
+## 18. First instruction to the coding agent
+
+Start with **Phase 0 only**.
+
+1.  Inspect the current repository and available Java/Maven environment.
+2.  Report the existing structure and any constraints.
+3.  Propose the Maven module layout and dependency graph.
+4.  Create the Phase 0 skeleton, build configuration, ADRs and Redis Compose baseline.
+5.  Verify Redis startup and run `mvn clean verify`.
+6.  Report exact results and stop. Do not implement the queue engine
+    until the skeleton is verified.
+
+The long-term goal is a reliable, measurable and reusable distributed
+task-processing framework---not merely a demo that appears to work.
