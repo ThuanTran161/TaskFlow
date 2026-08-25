@@ -621,3 +621,15 @@ V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream 
 
 Nêu phần đã làm, file và module chính, lệnh thực chạy, kết quả build/test quan sát được, rủi ro hoặc giới hạn còn lại và giai đoạn đề xuất tiếp theo. Không báo đạt nếu chưa chạy và xem kết quả.
 
+## 18. Chỉ dẫn đầu tiên cho tác nhân lập trình
+
+Chỉ bắt đầu Phase 0 khi được yêu cầu triển khai.
+
+1. Kiểm tra repo và môi trường Java/Maven.
+2. Báo cấu trúc và ràng buộc hiện có.
+3. Đề xuất module Maven và sơ đồ phụ thuộc.
+4. Tạo khung, cấu hình build, ADR và Redis Compose cơ sở.
+5. Kiểm tra Redis khởi động và chạy mvn clean verify.
+6. Báo kết quả chính xác rồi dừng. Chờ xác minh khung trước khi triển khai engine hàng đợi.
+
+Mục tiêu dài hạn là framework phân tán đáng tin cậy, đo lường được và tái sử dụng được.
