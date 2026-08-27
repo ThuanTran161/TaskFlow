@@ -1,0 +1,19 @@
+# Local development and credentials
+.tools/
+.env
+.env.*
+!.env.example
+*.log
+*.jfr
+*.hprof
+
+# Maven and editors
+target/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.DS_Store
+Thumbs.db
