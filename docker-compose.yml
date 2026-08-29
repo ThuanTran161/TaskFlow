@@ -1,0 +1,30 @@
+name: taskflow
+services:
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${TASKFLOW_REDIS_MAXMEMORY:-128mb}
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - target: 6379
+        host_ip: 127.0.0.1
+        published: "${TASKFLOW_REDIS_PORT:-0}"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+      start_period: 3s
+    stop_grace_period: 30s
+
+volumes:
+  redis-data:
