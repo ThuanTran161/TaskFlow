@@ -4,7 +4,7 @@
 
 > **Loại dự án** — Hạ tầng backend, framework xử lý tác vụ phân tán
 > **Công nghệ** — Java 21, Redis Streams, Maven, Docker Compose
-> **Trạng thái** — Thiết kế đã chỉnh sửa, chờ triển khai và kiểm chứng
+> **Trạng thái** — Đã kiểm chứng Phase 0. Tiếp theo là Phase 1. Xem [hướng dẫn build](../README.md).
 
 Đọc tài liệu trước khi sửa mã. Bản tiếng Anh là bản tham chiếu khi hai bản có chênh lệch. Triển khai theo từng giai đoạn nhỏ có thể kiểm thử.
 
@@ -116,12 +116,14 @@ Dùng Maven đa module. Giữ quy ước tên hiện hữu nếu kho đã có c�
 taskflow/
 ├── pom.xml
 ├── README.md
-├── TASKFLOW_IMPLEMENTATION_SPEC.md
+├── scripts/
 ├── LICENSE
 ├── .gitignore
 ├── docker-compose.yml
 ├── .env.example
 ├── Docs/
+│   ├── TASKFLOW_IMPLEMENTATION_SPEC.md
+│   ├── TASKFLOW_IMPLEMENTATION_SPEC.vi.md
 │   ├── architecture.md
 │   ├── job-lifecycle.md
 │   ├── delivery-semantics.md

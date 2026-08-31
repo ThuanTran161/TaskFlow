@@ -8,7 +8,7 @@
 > **Core infrastructure:** Redis Streams\
 > **Build system:** Maven\
 > **Deployment:** Docker Compose\
-> **Status:** Revised design, pending implementation and verification
+> **Status:** Phase 0 verified. Phase 1 is next. See the [build guide](../README.md).
 >
 > This document is the source of truth for implementation. Read it
 > before changing code. Implement in small, testable phases; do not
@@ -245,12 +245,14 @@ already has an established structure.
 taskflow/
 ├── pom.xml
 ├── README.md
-├── TASKFLOW_IMPLEMENTATION_SPEC.md
+├── scripts/
 ├── LICENSE
 ├── .gitignore
 ├── docker-compose.yml
 ├── .env.example
 ├── Docs/
+│   ├── TASKFLOW_IMPLEMENTATION_SPEC.md
+│   ├── TASKFLOW_IMPLEMENTATION_SPEC.vi.md
 │   ├── architecture.md
 │   ├── job-lifecycle.md
 │   ├── delivery-semantics.md
