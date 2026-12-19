@@ -17,7 +17,7 @@ const children=[];
 function launch(module,cls){
  const target='taskflow-'+module+'/target/';
  const child=spawn('java',['-XX:ActiveProcessorCount=2','-cp',target+'classes'+delimiter+target+'lib/*','io.github.thuantran161.taskflow.'+module+'.'+cls],{
-  windowsHide:true,env:{...process.env,TASKFLOW_REDIS_URI:'redis://'+docker('port',container,'6379/tcp'),SERVER_PORT:String(port)},stdio:'inherit'});
+  windowsHide:true,env:{...process.env,TASKFLOW_AUTH_MODE:'demo',TASKFLOW_REDIS_URI:'redis://'+docker('port',container,'6379/tcp'),SERVER_PORT:String(port)},stdio:'inherit'});
  children.push(child);
  return child;
 }
