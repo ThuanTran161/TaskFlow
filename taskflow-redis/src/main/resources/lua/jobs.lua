@@ -1,55 +1,129 @@
--- All keys share a namespace on a standalone Redis instance.
-local p,op,q,id=unpack(ARGV)
-local job=p..'jobs:'..id
-local stream=p..'stream:'..q
-local group='taskflow'
+-- All key names are supplied by RedisStore.run, in one namespace slot.
+local region,op,q,id=unpack(ARGV)
+local job,normal,delayed,dead,retries,mapping,workers,workerKey,history,paused,authority,high,low,rotation,rate,limit=unpack(KEYS,1,16)
 local call=redis.call
+local group='taskflow'
 local function get(field) return call('HGET',job,field) end
 local t=call('TIME')
 local now=t[1]*1000+math.floor(t[2]/1000)
+local active=call('GET',authority) or 'none'
+if op=='activate' or op=='fence' then
+ if active~=ARGV[5] or region=='' then return redis.error_reply('ERR stale region generation') end
+ local generation=tonumber(string.match(active,':(%d+)$') or '0')+1
+ if op=='fence' and string.match(active,'^([^:]+):')~=region then return redis.error_reply('ERR not the writer') end
+ local token=(op=='fence' and '!fenced' or region)..':'..generation
+ call('SET',authority,token)
+ return token
+end
+local serving=(active=='none' and region=='') or string.match(active,'^([^:]+):')==region
+if not serving and op~='stats' then
+ if op=='health' then return nil end
+ if op=='group' then return 'STANDBY' end
+ if op=='finish' or op=='renew' or op=='start' then return nil end
+ return redis.error_reply('ERR inactive region')
+end
+if op=='health' then return 'OK' end
+if op=='time' then return tostring(now) end
+if op=='pause' then return call('SET',paused,'1') end
+if op=='resume' then call('DEL',paused) return 'OK' end
+if op=='limit' then return call('SET',limit,ARGV[5]) end
+
 local function check(key,kind)
  local actual=call('TYPE',key).ok
  if actual~='none' and actual~=kind then error('Invalid storage type') end
 end
+local lanes={NORMAL=normal,HIGH=high,LOW=low}
+for _,name in pairs(lanes) do check(name,'stream') end
 check(job,'hash')
-check(stream,'stream')
-local function enqueue()
- local entry=call('XADD',stream,'*','id',id)
- call('HSET',job,'status','QUEUED','streamEntryId',entry,'queuedAt',now)
-end
-local delayed=p..'delayed:'..q
-local dead=p..'dead:'..q
 check(delayed,'zset')
 check(dead,'stream')
-local retries=p..'retry:'..q
 check(retries,'set')
+if op=='group' then
+ for _,name in pairs(lanes) do
+   local reply=redis.pcall('XGROUP','CREATE',name,group,'0-0','MKSTREAM')
+   if reply.err and not string.find(reply.err,'BUSYGROUP',1,true) then return reply end
+ end
+ return 'OK'
+end
+local function enqueue()
+ local priority=get('priority') or 'NORMAL'
+ local entry=call('XADD',lanes[priority],'*','id',id)
+ call('HSET',job,'status','QUEUED','streamEntryId',entry,'queuedAt',now)
+end
 if op=='stats' then
- local pending=0
- if call('EXISTS',stream)==1 and #call('XINFO','GROUPS',stream)>0 then
-   pending=call('XPENDING',stream,group)[1]
+ local pending,total=0,0
+ for _,name in pairs(lanes) do
+   total=total+call('XLEN',name)
+   if call('EXISTS',name)==1 and #call('XINFO','GROUPS',name)>0 then
+     pending=pending+call('XPENDING',name,group)[1]
+   end
  end
  local retry=call('SCARD',retries)
- return cjson.encode({ready=call('XLEN',stream)-pending,pending=pending,retry=retry,
-   scheduled=call('ZCARD',delayed)-retry,dead=call('XLEN',dead)})
+ return cjson.encode({ready=total-pending,pending=pending,retry=retry,
+   scheduled=call('ZCARD',delayed)-retry,dead=call('XLEN',dead),rate=tonumber(call('GET',limit) or '0')})
+end
+-- Rolling one-second admission, shared across all workers and priority lanes.
+local quota=tonumber(call('GET',limit) or '0')
+local function full()
+ if quota==0 then return false end
+ call('ZREMRANGEBYSCORE',rate,'-inf',now-1000)
+ return call('ZCARD',rate)>=quota
+end
+local function admit(name,entry)
+ if quota>0 then
+   call('ZADD',rate,now,name..':'..entry..':'..call('ZCARD',rate)..':'..t[2])
+   call('PEXPIRE',rate,2000)
+ end
+end
+local function messageId(item)
+ for i=1,#item[2],2 do
+   if item[2][i]=='id' then return item[2][i+1] end
+ end
+ return ''
+end
+if op=='poll' then
+ if call('EXISTS',paused)==1 or full() then return nil end
+ local plan={'HIGH','NORMAL','HIGH','HIGH','NORMAL','HIGH','HIGH','LOW','NORMAL','HIGH'}
+ local turn=tonumber(call('GET',rotation) or '0')
+ local tried={}
+ for i=0,9 do
+   local index=(turn+i)%10+1
+   local lane=plan[index]
+   if not tried[lane] then
+     tried[lane]=true
+     local result=call('XREADGROUP','GROUP',group,ARGV[5],'COUNT',1,'STREAMS',lanes[lane],'>')
+     if result and #result>0 then
+       local item=result[1][2][1]
+       call('SET',rotation,index%10)
+       admit(lane,item[1])
+       return cjson.encode({item[1],messageId(item),lane})
+     end
+   end
+ end
+ return nil
 end
 if op=='promote' then
  local cutoff=now-tonumber(ARGV[5])
  local old=call('XRANGE',dead,'-',cutoff..'-0','COUNT',100)
  for _,record in ipairs(old) do call('XDEL',dead,record[1]) end
- local due=call('ZRANGEBYSCORE',delayed,'-inf',now,'LIMIT',0,64)
  local moved=0
- for _,candidate in ipairs(due) do
-   id=candidate
-   job=p..'jobs:'..id
-   local s=get('status')
-   if (s=='SCHEDULED' or s=='RETRY_WAIT') and get('queue')==q and tonumber(get('scheduledAt'))<=now then
-     enqueue()
-     moved=moved+1
-   else
-     call('XADD',dead,'*','jobId',id,'reason','invalid_schedule','failedAt',now)
+ -- Candidates may be stale. Recheck membership and Redis time under script isolation.
+ for i=17,#KEYS do
+   job=KEYS[i]
+   local candidate=string.sub(job,string.len(KEYS[1])+1)
+   local score=call('ZSCORE',delayed,candidate)
+   if score and tonumber(score)<=now then
+     id=candidate
+     local s=get('status')
+     if (s=='SCHEDULED' or s=='RETRY_WAIT') and get('queue')==q and tonumber(get('scheduledAt'))<=now then
+       enqueue()
+       moved=moved+1
+     else
+       call('XADD',dead,'*','jobId',id,'reason','invalid_schedule','failedAt',now)
+     end
+     call('ZREM',delayed,id)
+     call('SREM',retries,id)
    end
-   call('ZREM',delayed,id)
-   call('SREM',retries,id)
  end
  return tostring(moved)
 end
@@ -59,7 +133,11 @@ local function schedule(state,delay)
  call('ZADD',delayed,now+delay,id)
 end
 if op=='submit' then
- local mapping=ARGV[9]
+ if ARGV[15]~='' then
+   local last=call('GET',KEYS[17]) or '-1'
+   if last~=ARGV[16] or tonumber(ARGV[17])>now or tonumber(last)>=tonumber(ARGV[17]) then return nil end
+ end
+ if ARGV[9]=='' then mapping='' end
  if mapping~='' then
    check(mapping,'hash')
    local prior=call('HGET',mapping,'job')
@@ -77,36 +155,41 @@ if op=='submit' then
    return redis.error_reply('BUSY TaskFlow admission limit')
  end
  call('HSET',job,'jobId',id,'queue',q,'taskType',ARGV[5],'payload',ARGV[6],'maxAttempts',ARGV[7],
-   'createdAt',now,'traceId',ARGV[8],'attempt',0,'executionVersion',0)
+   'effectKey',ARGV[14],'priority',ARGV[13],'createdAt',now,'traceId',ARGV[8],'attempt',0,'executionVersion',0)
  if ARGV[12]~='' then call('HSET',job,'originalJobId',ARGV[12]) end
  if mapping~='' then
    call('HSET',mapping,'job',id,'fingerprint',ARGV[10])
    call('HSET',job,'dedupe',mapping)
  end
  if tonumber(ARGV[11])>0 then schedule('SCHEDULED',tonumber(ARGV[11])) else enqueue() end
+ if ARGV[15]~='' then
+   call('SET',KEYS[17],ARGV[17])
+   call('HSET',job,'schedule',ARGV[15],'occurrence',ARGV[17])
+ end
  return id
 end
 if op=='claim' then
- local result=call('XAUTOCLAIM',stream,group,ARGV[5],ARGV[6],ARGV[7],'COUNT',1)
+ if call('EXISTS',paused)==1 or full() then return nil end
+ local lane=ARGV[8]
+ local result=call('XAUTOCLAIM',lanes[lane],group,ARGV[5],ARGV[6],ARGV[7],'COUNT',1)
  local item=result[2][1]
  if not item then return cjson.encode({result[1]}) end
- local claimed=''
- for i=1,#item[2],2 do if item[2][i]=='id' then claimed=item[2][i+1] end end
- return cjson.encode({result[1],item[1],claimed})
+ admit(lane,item[1])
+ return cjson.encode({result[1],item[1],messageId(item)})
 end
 if op=='heartbeat' then
- local key=p..'workers:'..ARGV[5]
- call('HSET',key,'workerId',ARGV[5],'queue',q,'heartbeat',now,'active',ARGV[6])
- call('EXPIRE',key,60)
- call('ZADD',p..'workers',now,ARGV[5])
- call('ZREMRANGEBYSCORE',p..'workers','-inf',now-60000)
+ call('HSET',workerKey,'workerId',ARGV[5],'queue',q,'heartbeat',now,'active',ARGV[6],'region',active)
+ call('EXPIRE',workerKey,60)
+ call('ZADD',workers,now,ARGV[5])
+ call('ZREMRANGEBYSCORE',workers,'-inf',now-60000)
  return 'OK'
 end
+local stream=lanes[ARGV[15]]
 local entry,owner=ARGV[5],ARGV[6]
 local function ack()
  if call('XACK',stream,group,entry)==1 then call('XDEL',stream,entry) end
 end
-if get('streamEntryId')~=entry or get('queue')~=q then
+if get('streamEntryId')~=entry or get('queue')~=q or (get('priority') or 'NORMAL')~=ARGV[15] then
  if op=='start' then
    local pending=call('XPENDING',stream,group,entry,entry,1)
    if #pending>0 and pending[1][2]==owner then
@@ -116,7 +199,6 @@ if get('streamEntryId')~=entry or get('queue')~=q then
  end
  return nil
 end
-local history=p..'history:'..id
 check(history,'list')
 local function record(status,reason)
  call('LPUSH',history,cjson.encode({attempt=tonumber(get('attempt')),version=tonumber(get('executionVersion')),
@@ -124,7 +206,7 @@ local function record(status,reason)
    durationMs=now-tonumber(get('startedAt')),outcome=status,reason=reason}))
  call('LTRIM',history,0,19)
 end
-if op=='start' and call('EXISTS',p..'paused:'..q)==1 then return nil end
+if op=='start' and call('EXISTS',paused)==1 then return nil end
 local state=get('status')
 local exhausted=false
 if op=='start' then
@@ -144,12 +226,14 @@ if op=='start' then
  if not exhausted then
  local version=call('HINCRBY',job,'executionVersion',1)
  local attempt=call('HINCRBY',job,'attempt',1)
- local deadline=now+tonumber(ARGV[8])
- call('HSET',job,'status','RUNNING','startedAt',now,'workerId',owner,'deadline',deadline,
+ local timeout=cjson.decode(ARGV[16])[get('taskType')] or tonumber(ARGV[8])
+ local deadline=now+timeout
+ call('HSET',job,'status','RUNNING','generation',active,'startedAt',now,'workerId',owner,'deadline',deadline,
    'leaseExpiresAt',math.min(deadline,now+tonumber(ARGV[7])))
- return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version,now-tonumber(get('queuedAt')),tonumber(get('recoveryCount') or '0')})
+ return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version,now-tonumber(get('queuedAt')),tonumber(get('recoveryCount') or '0'),get('effectKey') or id,timeout})
  end
 end
+if not exhausted and get('generation')~=active then return nil end
 if op=='finish' and get('finalEntry')==entry and get('executionVersion')==ARGV[7] and get('finalOwner')==owner and get('finalOutcome')==ARGV[8] then return 'OK' end
 if not exhausted and (state~='RUNNING' or get('workerId')~=owner or get('executionVersion')~=ARGV[7]
  or tonumber(get('leaseExpiresAt'))<=now) then return nil end
@@ -174,8 +258,7 @@ if op=='finish' or exhausted then
    end
    call('HSET',job,'status',final,'completedAt',now,'lastError',reason)
    local ttl=final=='SUCCEEDED' and tonumber(ARGV[12]) or tonumber(ARGV[13])
-   local mapping=get('dedupe')
-   if mapping then
+   if get('dedupe')==mapping then
      call('PEXPIRE',mapping,tonumber(ARGV[14]))
      ttl=math.max(ttl,tonumber(ARGV[14]))
    end

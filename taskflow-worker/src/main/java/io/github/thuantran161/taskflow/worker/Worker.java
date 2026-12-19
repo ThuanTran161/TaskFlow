@@ -113,7 +113,7 @@ public final class Worker implements AutoCloseable {
                   }
                 }
               },
-              options.timeout,
+              l.context().timeoutMs(),
               TimeUnit.MILLISECONDS);
       long period = options.lease / 3;
       var renewal =
@@ -194,7 +194,11 @@ public final class Worker implements AutoCloseable {
         }
         Delivery d = recovered == null ? store.read(queue, owner) : recovered;
         backoff = 100;
-        if (d == null || stopping.get()) continue;
+        if (d == null) {
+          Thread.sleep(20);
+          continue;
+        }
+        if (stopping.get()) continue;
         executor.execute(() -> dispatch(d));
         reserved = false;
       } catch (InterruptedException e) {

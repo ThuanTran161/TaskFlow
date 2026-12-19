@@ -358,6 +358,95 @@ class FlowIT {
   }
 
   @Test
+  void priorityAndRateAcrossConsumers() throws Exception {
+    String q = "fair";
+    store.ensureGroup(q);
+    for (Priority lane : Priority.values()) {
+      for (int i = 0; i < 12; i++) store.submit(new Request("task", i, q, 1, null, null, lane));
+    }
+    var counts = new java.util.EnumMap<Priority, Integer>(Priority.class);
+    for (int i = 0; i < 10; i++) {
+      var delivery = store.read(q, "c" + i);
+      int seq = counts.merge(delivery.priority(), 1, Integer::sum);
+      var lease = store.start(delivery, 5000, 5000);
+      assertEquals("" + (seq - 1), lease.payload());
+      assertTrue(store.finish(lease, "SUCCEEDED", "", 0));
+    }
+    assertEquals(java.util.Map.of(Priority.HIGH, 6, Priority.NORMAL, 3, Priority.LOW, 1), counts);
+    store.rateLimit(q, 2);
+    assertNotNull(store.read(q, "new1"));
+    assertNotNull(store.read(q, "new2"));
+    assertNull(store.read(q, "new3"));
+    assertEquals(2, store.stats(q).get("pending").asInt());
+    waitFor(() -> store.read(q, "new3") != null);
+    store.rateLimit(q, 0);
+    assertNotNull(store.read(q, "new4"));
+  }
+
+  @Test
+  void regionalFailoverAndDeadlines() throws Exception {
+    String uri = "redis://" + redis.getHost() + ":" + redis.getMappedPort(6379);
+    try (var a = new RedisStore(uri, "geo", false, "east", "{\"task\":350}");
+        var b = new RedisStore(uri, "geo", false, "west", "{}")) {
+      assertFalse(a.healthy());
+      assertEquals("east:1", a.activate("none"));
+      assertTrue(a.healthy());
+      assertFalse(b.healthy());
+      assertThrows(io.lettuce.core.RedisException.class, () -> b.submit(new Request("task", 2)));
+      a.ensureGroup("default");
+      var id = a.submit(new Request("task", 1)).jobId();
+      var l = a.start(a.read("default", "old"), 200, 30000);
+      assertEquals(350, l.context().timeoutMs());
+      assertEquals("west:2", b.activate("east:1"));
+      assertThrows(io.lettuce.core.RedisException.class, () -> a.activate("east:1"));
+      assertFalse(a.finish(l, "SUCCEEDED", "", 0));
+      assertFalse(a.renew(l, 1000));
+      assertEquals("east:3", a.activate("west:2"));
+      assertFalse(a.finish(l, "SUCCEEDED", "", 0));
+      assertEquals("west:4", b.activate("east:3"));
+      var recovered = new java.util.concurrent.atomic.AtomicReference<Delivery>();
+      waitFor(
+          () -> {
+            recovered.set(b.reclaim("default", "new", 250));
+            return recovered.get() != null;
+          });
+      var replacement = b.start(recovered.get(), 3000, 6000);
+      assertEquals(l.context().effectKey(), replacement.context().effectKey());
+      b.finish(replacement, "PERMANENT", "invalid_task", 0);
+      var replay = b.replay(id, "retry");
+      assertEquals(id, b.status(replay.jobId()).effectKey());
+    }
+  }
+
+  @Test
+  void cronRacesAndRestarts() throws Exception {
+    String queue = "cron";
+    var req = new Request("task", 1, queue, 2, null, 0L);
+    long now = store.clock();
+    assertTrue(store.fire(req, "daily", -1, now + 60000).isEmpty());
+    try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var a = pool.submit(() -> store.fire(req, "daily", -1, now));
+      var b = pool.submit(() -> store.fire(req, "daily", -1, now));
+      assertNotEquals(a.get().isPresent(), b.get().isPresent());
+    }
+    assertEquals(1, store.stats(queue).get("ready").asInt());
+    assertEquals(now, store.lastRun(queue, "daily"));
+    assertTrue(store.fire(req, "daily", -1, now).isEmpty());
+    var rule =
+        new io.github.thuantran161.taskflow.scheduler.CronSchedule.Definition(
+            "each", "* * * * * *", "Asia/Ho_Chi_Minh", req);
+    var scheduler =
+        new io.github.thuantran161.taskflow.scheduler.CronSchedule(queue, java.util.List.of(rule));
+    scheduler.tick(store);
+    assertTrue(store.lastRun(queue, "each") > 0);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            new io.github.thuantran161.taskflow.scheduler.CronSchedule(
+                queue, java.util.List.of(rule, rule)));
+  }
+
+  @Test
   void immediate() {
     var registry = new TaskRegistry();
     var count = new AtomicInteger();

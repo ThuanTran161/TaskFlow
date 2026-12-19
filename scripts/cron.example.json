@@ -1,0 +1,13 @@
+[
+  {
+    "name": "daily-summary",
+    "expression": "0 0 7 * * *",
+    "zone": "Asia/Ho_Chi_Minh",
+    "job": {
+      "taskType": "report.generate",
+      "queue": "default",
+      "priority": "LOW",
+      "payload": {"name": "daily", "rows": 500}
+    }
+  }
+]

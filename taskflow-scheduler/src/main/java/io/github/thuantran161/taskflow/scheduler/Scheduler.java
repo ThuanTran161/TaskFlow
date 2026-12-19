@@ -8,11 +8,13 @@ public final class Scheduler {
 
   public static void main(String[] args) throws InterruptedException {
     var queue = Jobs.name(System.getenv().getOrDefault("TASKFLOW_QUEUE", "default"));
+    var calendar = CronSchedule.load(System.getenv("TASKFLOW_CRON_FILE"), queue);
     try (var store = RedisStore.open()) {
       store.telemetry.serve(store, queue);
       long wait = 100;
       while (!Thread.currentThread().isInterrupted()) {
         try {
+          calendar.tick(store);
           int moved = store.promote(queue);
           wait = 100;
           if (moved < 64) Thread.sleep(100);

@@ -26,7 +26,7 @@ public final class ReportWorker {
             Path.of(System.getenv().getOrDefault("TASKFLOW_REPORT_DIR", "target/reports")));
     // Publish a complete file through an atomic hard link. A redelivery cannot replace an existing
     // report.
-    Path destination = directory.resolve(ctx.jobId() + ".csv");
+    Path destination = directory.resolve(ctx.effectKey() + ".csv");
     Path temporary = Files.createTempFile(directory, "report-", ".tmp");
     try {
       long n = report.rows();

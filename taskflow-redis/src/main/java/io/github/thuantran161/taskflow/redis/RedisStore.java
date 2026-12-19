@@ -1,13 +1,12 @@
 package io.github.thuantran161.taskflow.redis;
 
-import static io.lettuce.core.XReadArgs.StreamOffset;
-
 import com.fasterxml.jackson.databind.*;
 import io.github.thuantran161.taskflow.core.*;
 import io.github.thuantran161.taskflow.core.Jobs.*;
 import io.lettuce.core.*;
-import io.lettuce.core.api.StatefulRedisConnection;
-import io.lettuce.core.api.sync.RedisCommands;
+import io.lettuce.core.api.StatefulConnection;
+import io.lettuce.core.cluster.*;
+import io.lettuce.core.cluster.api.sync.RedisClusterCommands;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
@@ -17,10 +16,12 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   public static final ObjectMapper JSON =
       new ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
   private static final String LUA = resource("/lua/jobs.lua");
-  private final RedisClient client;
+  private final AbstractRedisClient client;
   private final String scriptDigest;
-  private final StatefulRedisConnection<String, String> connection, reader;
-  private final RedisCommands<String, String> db;
+  private final StatefulConnection<String, String> connection;
+  private final RedisClusterCommands<String, String> db;
+  private final String region;
+  private final String timeouts;
   private final String prefix;
   private final String dlq = System.getenv().getOrDefault("TASKFLOW_DLQ", "true");
   private final String successTtl = ttl("SUCCESS", 86400000L);
@@ -45,26 +46,98 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public RedisStore(String uri, String namespace) {
-    prefix = Jobs.name(namespace) + ":";
+    this(
+        uri,
+        namespace,
+        clusterMode(),
+        System.getenv().getOrDefault("TASKFLOW_REGION", ""),
+        System.getenv().getOrDefault("TASKFLOW_TIMEOUTS", "{}"));
+  }
+
+  private static boolean clusterMode() {
+    String mode = System.getenv().getOrDefault("TASKFLOW_REDIS_MODE", "standalone");
+    return switch (mode) {
+      case "standalone" -> false;
+      case "cluster" -> true;
+      default -> throw new IllegalArgumentException("Unknown Redis mode");
+    };
+  }
+
+  public RedisStore(String uri, String namespace, boolean cluster, String region, String timeouts) {
+    Jobs.name(namespace);
+    prefix = cluster ? "{" + namespace + "}:" : namespace + ":";
+    this.region = region.isEmpty() ? "" : Jobs.name(region);
     if (!Set.of("true", "false").contains(dlq))
-      throw new IllegalArgumentException("TASKFLOW_DLQ must be true or false");
-    var address = RedisURI.create(uri);
-    address.setTimeout(Duration.ofSeconds(3));
-    client = RedisClient.create(address);
-    client.setOptions(
-        ClientOptions.builder()
-            .requestQueueSize(1024)
-            .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-            .build());
+      throw new IllegalArgumentException("Invalid DLQ option");
     try {
-      connection = client.connect();
-      reader = client.connect();
-      db = connection.sync();
-      scriptDigest = db.digest(LUA);
-    } catch (RuntimeException e) {
-      client.shutdown();
-      throw e;
+      var limits = JSON.readTree(timeouts);
+      if (!limits.isObject() || limits.size() > 128)
+        throw new IllegalArgumentException("Expected task timeout map");
+      limits
+          .properties()
+          .forEach(
+              entry -> {
+                Jobs.name(entry.getKey());
+                JsonNode n = entry.getValue();
+                if (!n.isIntegralNumber()
+                    || !n.canConvertToLong()
+                    || n.asLong() < 50
+                    || n.asLong() > 86400000)
+                  throw new IllegalArgumentException("Invalid task timeout");
+              });
+      this.timeouts = encode(limits);
+    } catch (IOException e) {
+      throw new IllegalArgumentException("Invalid task timeouts", e);
     }
+    var seeds =
+        Arrays.stream(uri.split(",", -1))
+            .map(
+                s -> {
+                  var address = RedisURI.create(s.strip());
+                  address.setTimeout(Duration.ofSeconds(3));
+                  return address;
+                })
+            .toList();
+    if (cluster) {
+      var c = RedisClusterClient.create(seeds);
+      c.setOptions(
+          ClusterClientOptions.builder()
+              .requestQueueSize(1024)
+              .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+              .topologyRefreshOptions(
+                  ClusterTopologyRefreshOptions.builder()
+                      .enableAllAdaptiveRefreshTriggers()
+                      .enablePeriodicRefresh(Duration.ofSeconds(30))
+                      .build())
+              .build());
+      client = c;
+      try {
+        var link = c.connect();
+        connection = link;
+        db = link.sync();
+      } catch (RuntimeException e) {
+        client.shutdown();
+        throw e;
+      }
+    } else {
+      if (seeds.size() != 1) throw new IllegalArgumentException("Standalone mode expects one URI");
+      var c = RedisClient.create(seeds.getFirst());
+      c.setOptions(
+          ClientOptions.builder()
+              .requestQueueSize(1024)
+              .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+              .build());
+      client = c;
+      try {
+        var link = c.connect();
+        connection = link;
+        db = link.sync();
+      } catch (RuntimeException e) {
+        client.shutdown();
+        throw e;
+      }
+    }
+    scriptDigest = db.digest(LUA);
   }
 
   private static String resource(String name) {
@@ -75,13 +148,69 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
     }
   }
 
+  // Order matches the declared KEYS table in jobs.lua. Never route a script without keys.
   private String run(String... args) {
-    try {
-      return db.evalsha(scriptDigest, ScriptOutputType.VALUE, new String[0], args);
-    } catch (RedisNoScriptException coldCache) {
-      // NOSCRIPT proves no execution occurred. Never retry an ambiguous write here.
-      return db.eval(LUA, ScriptOutputType.VALUE, new String[0], args);
+    String op = args[1], q = Jobs.name(args[2]), id = args[3];
+    String stream = prefix + "stream:" + q, job = prefix + "jobs:" + id;
+    String mapping = op.equals("submit") ? args[8] : null;
+    if (op.equals("finish") || op.equals("start")) mapping = db.hget(job, "dedupe");
+    if (mapping != null && !mapping.isEmpty() && !mapping.startsWith(prefix + "dedupe:"))
+      throw new IllegalStateException("Invalid mapping");
+    String worker = op.equals("heartbeat") ? Jobs.name(args[4]) : "";
+    var keys =
+        new ArrayList<>(
+            List.of(
+                job,
+                stream,
+                prefix + "delayed:" + q,
+                prefix + "dead:" + q,
+                prefix + "retry:" + q,
+                mapping == null || mapping.isEmpty() ? prefix + "dedupe:unused" : mapping,
+                prefix + "workers",
+                prefix + "workers:" + worker,
+                prefix + "history:" + id,
+                prefix + "paused:" + q,
+                prefix + "region",
+                stream + ":high",
+                stream + ":low",
+                prefix + "rotation:" + q,
+                prefix + "rate:" + q,
+                prefix + "limit:" + q));
+    if (op.equals("submit") && !args[14].isEmpty()) keys.add(cronKey(q, args[14]));
+    if (op.equals("promote")) {
+      for (var candidate : db.zrange(prefix + "delayed:" + q, 0, 63))
+        keys.add(prefix + "jobs:" + candidate);
     }
+    args[0] = region;
+    String[] declared = keys.toArray(String[]::new);
+    try {
+      return db.evalsha(scriptDigest, ScriptOutputType.VALUE, declared, args);
+    } catch (RedisNoScriptException coldCache) {
+      return db.eval(LUA, ScriptOutputType.VALUE, declared, args);
+    }
+  }
+
+  public String activate(String expected) {
+    if (region.isEmpty()) throw new IllegalStateException("Set TASKFLOW_REGION before activation");
+    return run(prefix, "activate", "control", "", expected);
+  }
+
+  public String fence(String expected) {
+    if (region.isEmpty()) throw new IllegalStateException("Set TASKFLOW_REGION before fencing");
+    return run(prefix, "fence", "control", "", expected);
+  }
+
+  public String activeRegion() {
+    return Objects.requireNonNullElse(db.get(prefix + "region"), "none");
+  }
+
+  public void rateLimit(String q, int perSecond) {
+    if (perSecond < 0 || perSecond > 100000) throw new IllegalArgumentException("Invalid rate");
+    run(prefix, "limit", q, "", Integer.toString(perSecond));
+  }
+
+  public long clock() {
+    return Long.parseLong(run(prefix, "time", "control", ""));
   }
 
   public static String encode(Object data) {
@@ -96,7 +225,29 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
     return submit(r, "");
   }
 
+  private String cronKey(String queue, String name) {
+    return prefix + "cron:" + Jobs.name(queue) + ":" + Jobs.name(name);
+  }
+
+  public long lastRun(String queue, String name) {
+    String value = db.get(cronKey(queue, name));
+    return value == null ? -1 : Long.parseLong(value);
+  }
+
+  public Optional<Submission> fire(Request request, String name, long expected, long instant) {
+    if (request.idempotencyKey() != null
+        || request.delayMs() != 0
+        || instant < 0
+        || instant <= expected) throw new IllegalArgumentException("Invalid occurrence");
+    return Optional.ofNullable(submit(request, "", Jobs.name(name), expected, instant));
+  }
+
   private Submission submit(Request r, String original) {
+    return submit(r, original, "", 0, 0);
+  }
+
+  private Submission submit(
+      Request r, String original, String schedule, long expected, long instant) {
     String payload = encode(JSON.convertValue(r.payload(), Object.class));
     if (payload.getBytes(StandardCharsets.UTF_8).length > 65536)
       throw new IllegalArgumentException("Oversize payload");
@@ -111,7 +262,12 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
         r.idempotencyKey() == null
             ? ""
             : prefix + "dedupe:" + hash(scope + ":" + original + ":" + r.idempotencyKey());
-    String fingerprint = hash(encode(List.of(payload, r.delayMs(), r.maxAttempts())));
+    String fingerprint =
+        hash(
+            encode(
+                r.priority() == Priority.NORMAL
+                    ? List.of(payload, r.delayMs(), r.maxAttempts())
+                    : List.of(payload, r.delayMs(), r.maxAttempts(), r.priority())));
     String id = Jobs.id();
     String result =
         run(
@@ -126,7 +282,16 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
             dedupe,
             fingerprint,
             "" + r.delayMs(),
-            original);
+            original,
+            r.priority().name(),
+            original.isEmpty() ? id : status(original).effectKey(),
+            schedule,
+            "" + expected,
+            "" + instant);
+    if (result == null) {
+      if (schedule.isEmpty()) throw new IllegalStateException("Missing submission result");
+      return null;
+    }
     if ("CONFLICT".equals(result)) throw new Conflict();
     if (id.equals(result)) telemetry.count("jobs_submitted");
     return new Submission(result);
@@ -163,7 +328,9 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
         time(h.get("completedAt")),
         h.get("lastError"),
         h.get("traceId"),
-        h.get("originalJobId"));
+        h.get("originalJobId"),
+        Priority.valueOf(h.getOrDefault("priority", "NORMAL")),
+        h.getOrDefault("effectKey", id));
   }
 
   public Submission replay(String source, String key) {
@@ -181,7 +348,8 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
               old.queue(),
               old.maxAttempts(),
               key,
-              0L),
+              0L,
+              old.priority()),
           source);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -189,9 +357,7 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public void pause(String queue, boolean pause) {
-    String key = prefix + "paused:" + Jobs.name(queue);
-    if (pause) db.set(key, "1");
-    else db.del(key);
+    run(prefix, pause ? "pause" : "resume", queue, "");
   }
 
   public boolean paused(String queue) {
@@ -199,28 +365,23 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public void ensureGroup(String q) {
-    try {
-      db.xgroupCreate(
-          StreamOffset.from(prefix + "stream:" + Jobs.name(q), "0-0"),
-          "taskflow",
-          XGroupCreateArgs.Builder.mkstream());
-    } catch (RedisCommandExecutionException e) {
-      if (!e.getMessage().startsWith("BUSYGROUP")) throw e;
-    }
+    run(prefix, "group", q, "");
   }
 
-  @SuppressWarnings("unchecked")
   public Delivery read(String q, String worker) {
-    var list =
-        reader
-            .sync()
-            .xreadgroup(
-                Consumer.from("taskflow", worker),
-                XReadArgs.Builder.block(100).count(1),
-                StreamOffset.lastConsumed(prefix + "stream:" + Jobs.name(q)));
-    if (list.isEmpty()) return null;
-    var msg = list.getFirst();
-    return new Delivery(q, msg.getId(), worker, msg.getBody().getOrDefault("id", ""));
+    var result = run(prefix, "poll", q, "", Jobs.name(worker));
+    if (result == null) return null;
+    try {
+      var msg = JSON.readTree(result);
+      return new Delivery(
+          q,
+          msg.get(0).asText(),
+          worker,
+          msg.get(1).asText(),
+          Priority.valueOf(msg.get(2).asText()));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   public Lease start(Delivery d, long lease, long timeout) {
@@ -239,7 +400,9 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
             dlq,
             successTtl,
             failureTtl,
-            dedupeTtl);
+            dedupeTtl,
+            d.priority().name(),
+            timeouts);
     if (result == null) return null;
     try {
       var a = JSON.readTree(result);
@@ -251,7 +414,13 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
           a.get(0).asText(),
           a.get(1).asText(),
           new Context(
-              d.jobId(), d.queue(), a.get(2).asInt(), a.get(3).asText(), a.get(4).asLong()));
+              d.jobId(),
+              d.queue(),
+              a.get(2).asInt(),
+              a.get(3).asText(),
+              a.get(4).asLong(),
+              a.get(7).asText(),
+              a.get(8).asLong()));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -278,23 +447,39 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
             dlq,
             successTtl,
             failureTtl,
-            dedupeTtl);
+            dedupeTtl,
+            d.priority().name());
     telemetry.outcome(l, state);
     return state != null;
   }
 
-  private String cursor = "0-0";
+  private final Map<String, String> cursors = new java.util.concurrent.ConcurrentHashMap<>();
 
   public Delivery reclaim(String q, String owner, long idle) {
-    String result = run(prefix, "claim", q, "", owner, "" + idle, cursor);
-    try {
-      var list = JSON.readTree(result);
-      cursor = list.get(0).asText();
-      if (list.size() == 1) return null;
-      return new Delivery(q, list.get(1).asText(), owner, list.get(2).asText());
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
+    if (idle < 0) throw new IllegalArgumentException("Negative idle time");
+    for (Priority priority : Priority.values()) {
+      String name = q + ":" + priority;
+      String result =
+          run(
+              prefix,
+              "claim",
+              q,
+              "",
+              Jobs.name(owner),
+              "" + idle,
+              cursors.getOrDefault(name, "0-0"),
+              priority.name());
+      if (result == null) return null;
+      try {
+        var list = JSON.readTree(result);
+        cursors.put(name, list.get(0).asText());
+        if (list.size() > 1)
+          return new Delivery(q, list.get(1).asText(), owner, list.get(2).asText(), priority);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
     }
+    return null;
   }
 
   public boolean renew(Lease l, long lease) {
@@ -307,7 +492,14 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
             d.entry(),
             d.worker(),
             "" + l.context().version(),
-            "" + lease)
+            "" + lease,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            d.priority().name())
         != null;
   }
 
@@ -356,12 +548,12 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public boolean healthy() {
-    return "PONG".equals(db.ping());
+    return "OK".equals(run(prefix, "health", "control", ""));
   }
 
   public void close() {
     telemetry.close();
-    reader.close();
+
     connection.close();
     client.shutdown();
   }

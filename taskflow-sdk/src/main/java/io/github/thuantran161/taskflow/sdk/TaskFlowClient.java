@@ -23,7 +23,8 @@ public final class TaskFlowClient implements AutoCloseable, Client {
             r.queue(),
             r.maxAttempts(),
             r.idempotencyKey(),
-            delay.toMillis()));
+            delay.toMillis(),
+            r.priority()));
   }
 
   public Status status(String jobId) {

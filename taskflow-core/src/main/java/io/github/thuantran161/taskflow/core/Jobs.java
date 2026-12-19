@@ -16,15 +16,33 @@ public final class Jobs {
     DEAD_LETTER
   }
 
+  public enum Priority {
+    HIGH,
+    NORMAL,
+    LOW
+  }
+
   public record Request(
       String taskType,
       Object payload,
       String queue,
       Integer maxAttempts,
       String idempotencyKey,
-      Long delayMs) {
+      Long delayMs,
+      Priority priority) {
+    public Request(
+        String taskType,
+        Object payload,
+        String queue,
+        Integer maxAttempts,
+        String key,
+        Long delayMs) {
+      this(taskType, payload, queue, maxAttempts, key, delayMs, Priority.NORMAL);
+    }
+
     public Request {
       name(taskType);
+      priority = priority == null ? Priority.NORMAL : priority;
       queue = name(queue == null ? "default" : queue);
       maxAttempts = maxAttempts == null ? 3 : maxAttempts;
       delayMs = delayMs == null ? 0 : delayMs;
@@ -64,11 +82,29 @@ public final class Jobs {
       Instant completedAt,
       String lastError,
       String traceId,
-      String originalJobId) {}
+      String originalJobId,
+      Priority priority,
+      String effectKey) {}
 
-  public record Context(String jobId, String queue, int attempt, String traceId, long version) {}
+  public record Context(
+      String jobId,
+      String queue,
+      int attempt,
+      String traceId,
+      long version,
+      String effectKey,
+      long timeoutMs) {
+    public Context(String jobId, String queue, int attempt, String traceId, long version) {
+      this(jobId, queue, attempt, traceId, version, jobId, 60000);
+    }
+  }
 
-  public record Delivery(String queue, String entry, String worker, String jobId) {}
+  public record Delivery(
+      String queue, String entry, String worker, String jobId, Priority priority) {
+    public Delivery(String queue, String entry, String worker, String jobId) {
+      this(queue, entry, worker, jobId, Priority.NORMAL);
+    }
+  }
 
   public record Lease(Delivery delivery, String type, String payload, Context context) {}
 

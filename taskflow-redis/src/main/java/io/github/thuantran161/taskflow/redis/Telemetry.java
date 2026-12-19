@@ -80,9 +80,10 @@ public final class Telemetry implements AutoCloseable {
   public void serve(RedisStore store, String queue) {
     var port = Integer.parseInt(System.getenv().getOrDefault("TASKFLOW_METRICS_PORT", "0"));
     if (port == 0) return;
-    String bearer=System.getenv("TASKFLOW_METRICS_TOKEN");
-    boolean demo="demo".equals(System.getenv("TASKFLOW_AUTH_MODE"));
-    if(!demo&&(bearer==null||bearer.isBlank()||bearer.length()<32))throw new IllegalArgumentException("Set TASKFLOW_METRICS_TOKEN (32+ characters)");
+    String bearer = System.getenv("TASKFLOW_METRICS_TOKEN");
+    boolean demo = "demo".equals(System.getenv("TASKFLOW_AUTH_MODE"));
+    if (!demo && (bearer == null || bearer.isBlank() || bearer.length() < 32))
+      throw new IllegalArgumentException("Set TASKFLOW_METRICS_TOKEN (32+ characters)");
     var registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
     bind(registry, store, queue);
     try {
@@ -99,13 +100,20 @@ public final class Telemetry implements AutoCloseable {
             String value;
             try {
               if (path.equals("/actuator/prometheus")) {
-                String authorization=exchange.getRequestHeaders().getFirst("Authorization");
-                if(!demo&&(authorization==null||!java.security.MessageDigest.isEqual(("Bearer "+bearer).getBytes(StandardCharsets.UTF_8),authorization.getBytes(StandardCharsets.UTF_8)))){
-                  status=401;value="Unauthorized";
-                }else value = registry.scrape();
-              }
-              else if (path.equals("/actuator/health") && store.healthy()) value = "UP";
-              else {
+                String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+                if (!demo
+                    && (authorization == null
+                        || !java.security.MessageDigest.isEqual(
+                            ("Bearer " + bearer).getBytes(StandardCharsets.UTF_8),
+                            authorization.getBytes(StandardCharsets.UTF_8)))) {
+                  status = 401;
+                  value = "Unauthorized";
+                } else value = registry.scrape();
+              } else if (path.equals("/actuator/health")) {
+                boolean up = store.healthy();
+                status = up ? 200 : 503;
+                value = up ? "UP" : "DOWN";
+              } else {
                 status = 404;
                 value = "Unknown endpoint";
               }
