@@ -4,7 +4,7 @@
 
 > **Loại dự án** — Hạ tầng backend, framework xử lý tác vụ phân tán
 > **Công nghệ** — Java 21, Redis Streams, Maven, Docker Compose
-> **Trạng thái** — Đã triển khai Phase 0–8 và kiểm thử cục bộ. Xem [hướng dẫn build](../README.md).
+> **Trạng thái** — Đã triển khai Phase 0–8 và phần mở rộng mục 19. Đã kiểm thử cục bộ. Xem [hướng dẫn build](../README.md).
 
 Đọc tài liệu trước khi sửa mã. Bản tiếng Anh là bản tham chiếu khi hai bản có chênh lệch. Triển khai theo từng giai đoạn nhỏ có thể kiểm thử.
 
@@ -601,7 +601,7 @@ V1.1 dự kiến giới hạn tốc độ, hủy và ưu tiên. Thử ba Stream 
 
 ### Ghi chú sau triển khai
 
-Xem [hướng dẫn vận hành](../README.md), [biên bản từng giai đoạn](implementation.md), [kịch bản lỗi](failure-scenarios/README.md) và [số liệu đo](benchmarks/README.md). Các sơ đồ và API ban đầu thể hiện mục tiêu thiết kế. Mã dùng Jobs.Request, TaskRegistry.register và TaskFlowClient. Handler kết thúc bình thường để báo thành công hoặc ném ngoại lệ khi lỗi. SDK và API dùng chung RedisStore. Các thao tác Redis dùng chung một script Lua để kiểm tra điều kiện và cập nhật nhất quán. Mỗi tiến trình worker nhận một cấu hình timeout, có thể tách queue khi cần hạn khác nhau. Kiểm thử phục hồi là tiện ích tùy chọn. Phạm vi xác minh là một Redis cục bộ, chưa có Redis Cluster hay phân quyền production.
+Xem [hướng dẫn vận hành](../README.md), [biên bản từng giai đoạn](implementation.md), [kịch bản lỗi](failure-scenarios/README.md) và [số liệu đo](benchmarks/README.md). Các sơ đồ và API ban đầu thể hiện mục tiêu thiết kế. Mã dùng Jobs.Request, TaskRegistry.register và TaskFlowClient. Handler kết thúc bình thường để báo thành công hoặc ném ngoại lệ khi lỗi. SDK và API dùng chung RedisStore. Các thao tác Redis dùng chung một script Lua để kiểm tra điều kiện và cập nhật nhất quán. Có thể ghi đè timeout mặc định theo loại tác vụ bằng TASKFLOW_TIMEOUTS. Kiểm thử phục hồi là tiện ích tùy chọn. Mục 19 bổ sung Redis Cluster, JWT và chuyển vùng có kiểm soát. Việc xác minh hiện giới hạn ở môi trường thử nghiệm cục bộ.
 
 ## 17. Quy tắc cho tác nhân lập trình
 
@@ -639,3 +639,28 @@ Chỉ bắt đầu Phase 0 khi được yêu cầu triển khai.
 6. Báo kết quả chính xác rồi dừng. Chờ xác minh khung trước khi triển khai engine hàng đợi.
 
 Mục tiêu dài hạn là framework phân tán đáng tin cậy, đo lường được và tái sử dụng được.
+
+## 19. Mở rộng để tái sử dụng trong môi trường thật
+
+Phần này thay thế các giới hạn tương ứng của bản đầu ở mục 1.2 và 15. Giữ tương thích với job cũ và Redis đơn. Hệ thống vẫn giao việc ít nhất một lần. Không cam kết xử lý đúng một lần ở dịch vụ bên ngoài.
+
+| Hạng mục | Điều kiện nghiệm thu |
+|---|---|
+| Phân quyền | Mặc định xác thực JWT, kiểm tra chữ ký, nhà phát hành, đối tượng nhận, hạn và quyền. Chỉ mở chế độ demo bằng cấu hình rõ ràng. Kiểm tra 401, 403 và 2xx. |
+| Redis Cluster | Lettuce định tuyến theo hash slot. Mỗi namespace nằm trong một slot, khai báo khóa cho Lua. Thử trên cụm ba primary, kiểm tra chống trùng, retry, ACK và lịch sử. |
+| Nhiều vùng | Một vùng ghi tại một thời điểm. Chuyển quyền có điều kiện bằng phiên bản tăng dần, từ chối vùng cũ kể cả khi hoàn tất muộn. Diễn tập chuyển và trả quyền. Không tự động chuyển khi mất kết nối. |
+| Timeout và tác động bên ngoài | Ghi nhận timeout theo loại tác vụ khi cấp quyền. Duy trì khóa nghiệp vụ qua retry và phát lại. Kiểm tra ghi nguyên tử ở đích. |
+| Ưu tiên | Ba mức HIGH, NORMAL, LOW. Khi cả ba luôn có việc, chia lượt 6:3:1 và giữ thứ tự trong từng mức. Job cũ mặc định NORMAL. |
+| Giới hạn tốc độ | Áp dụng chung cho nhiều worker theo queue trong Redis. Quá giới hạn không mất lượt. |
+| Cron | Biểu thức sáu trường, múi giờ rõ ràng, khóa duy nhất theo lịch và thời điểm. Hai scheduler không được tạo trùng. |
+| Vận hành | Hướng dẫn dùng lại SDK, kiểm tra quyền, chuyển vùng, sao lưu, khôi phục, giới hạn và kiểm thử từ bản sạch. |
+
+Cần kiểm chứng riêng trên hạ tầng đích trước khi triển khai. Xem [hướng dẫn vận hành](production.md).
+
+**Triển khai và giới hạn đã xác minh**
+
+- API mặc định cần khóa công khai RSA dạng PEM, issuer và audience. Ba scope gồm jobs.write, jobs.read và ops.read. Chế độ demo tắt xác thực và chỉ dành cho môi trường cục bộ.
+- TASKFLOW_REDIS_MODE=cluster dùng một slot cho mỗi namespace. Dữ liệu từ Redis đơn không tự chuyển sang namespace có hash tag. Chuyển vùng cần đồng bộ replica, khóa nguồn ghi cũ và xác nhận phiên bản trước khi nâng quyền.
+- TASKFLOW_CRON_FILE trỏ tới tệp JSON khai báo biểu thức sáu trường và múi giờ. Sau gián đoạn, chỉ bù lần gần nhất trong 60 giây. Giới hạn tốc độ tính cả việc thu hồi trên cửa sổ trượt một giây.
+- context.effectKey() ổn định qua retry và replay. JdbcEffects.once ghi biên nhận cùng giao dịch với thay đổi cơ sở dữ liệu. Tác động HTTP vẫn cần hệ thống đích phối hợp.
+- [Ví dụ ứng dụng Maven độc lập](../samples/consumer/pom.xml) và [kết quả đo](benchmarks/extension.csv) đi kèm. Xác minh chính sách mạng, TLS, phân quyền Redis, dự phòng và khôi phục từ bản sao lưu ở hạ tầng thật trước khi phát hành.

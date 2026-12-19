@@ -4,6 +4,12 @@ Run background jobs on independent Java 21 workers using Redis Streams. Submit t
 
 [English spec](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) · [Failure scenarios](Docs/failure-scenarios/README.md) · [Measurements](Docs/benchmarks/README.md) · [Decisions](#design-decisions)
 
+## Before deploying
+
+Read the [production runbook](Docs/production.md) for JWT scopes, Redis Cluster, planned regional handover, per-task timeouts, weighted priority, queue limits and cron. The bundled demo explicitly opts out of authentication and publishes loopback ports. Never use it as a public deployment.
+
+To embed the SDK, run `mvn clean install` and compile the [independent consumer](samples/consumer/pom.xml) with `mvn -f samples/consumer/pom.xml compile`. The [JDBC helper](taskflow-core/src/main/java/io/github/thuantran161/taskflow/core/JdbcEffects.java) supports transactional receipts for database effects.
+
 ## Run the recovery demo
 
 Install JDK 21, Maven 3.9.x, Node.js 20+ and Docker with Linux containers and Compose v2 or later. Start Docker. The first build downloads dependencies and test images. Node is used for the local command-line scripts, while the runtime is Java.
@@ -41,7 +47,7 @@ Invoke-RestMethod "$base/jobs/$($job.jobId)"
 docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml exec -T worker cat "/reports/$($job.jobId).csv"
 ```
 
-Wait for SUCCEEDED before reading the file. The sample reports the count, sum and mean of integers 1 through rows. File identity uses job ID. To stop only this stack and preserve its named volumes, run
+Wait for SUCCEEDED before reading the file. The sample reports the count, sum and mean of integers 1 through rows. File identity uses the original job ID, including across replay. To stop only this stack and preserve its named volumes, run
 
 ```sh
 docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml down
@@ -49,9 +55,11 @@ docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml down
 
 ## HTTP contract
 
+Outside the demo, send an RS256 bearer token. The API requires jobs.write to submit, jobs.read for status, and ops.read for metrics and queue or worker observations. Invalid authentication returns 401. Insufficient permissions return 403.
+
 | Request | Behavior |
 | --- | --- |
-| POST /api/v1/jobs | Returns 202 and jobId. Fields are taskType, payload, optional queue, maxAttempts, idempotencyKey and delayMs |
+| POST /api/v1/jobs | Returns 202 and jobId. Fields are taskType, payload, optional priority (HIGH, NORMAL or LOW), queue, maxAttempts, idempotencyKey and delayMs |
 | POST /api/v1/jobs/scheduled | Requires a positive delayMs, up to 365 days |
 | GET /api/v1/jobs/{id} | Status, counts, UTC timestamps, trace ID and sanitized failure category |
 | GET /api/v1/queues/{queue}/stats | Ready, pending, scheduled, retry and dead counts |
@@ -88,7 +96,7 @@ $address = docker compose -p taskflow-dev port redis 6379
 $env:TASKFLOW_REDIS_URI = "redis://$address"
 ```
 
-Run each long-lived role in its own terminal with the same environment. The CLI inherits Java from PATH.
+Run each long-lived role in its own terminal with the same environment. The CLI inherits Java from PATH. Configure the JWT issuer, audience and public key before starting the API. For isolated local development only, set TASKFLOW_AUTH_MODE=demo.
 
 ```sh
 node scripts/taskflow.mjs api
@@ -101,6 +109,8 @@ node scripts/taskflow.mjs history JOB_ID
 node scripts/taskflow.mjs pause default
 node scripts/taskflow.mjs resume default
 node scripts/taskflow.mjs replay JOB_ID REPLAY_KEY
+node scripts/taskflow.mjs limit default 100
+node scripts/taskflow.mjs region show
 ```
 
 Pausing stops grants while existing executions may renew. In-flight reads can remain pending until recovery. Replaying a retained dead letter creates a linked job with a new attempt budget. Reuse the same replay key for an uncertain replay request. To stop the Redis-only stack, use `docker compose -p taskflow-dev down`.
@@ -111,6 +121,9 @@ Set variables on the corresponding process. The Compose demo supplies its own se
 
 | Variable | Default |
 | --- | --- |
+| TASKFLOW_AUTH_MODE | jwt |
+| TASKFLOW_REDIS_MODE / TASKFLOW_REGION | standalone / unset |
+| TASKFLOW_TIMEOUTS / TASKFLOW_CRON_FILE | {} / unset |
 | TASKFLOW_REDIS_URI | redis://127.0.0.1:6379 |
 | TASKFLOW_NAMESPACE / TASKFLOW_APPLICATION / TASKFLOW_QUEUE | taskflow / default / default |
 | TASKFLOW_CONCURRENCY / TASKFLOW_VIRTUAL | 4 / false |
@@ -124,10 +137,10 @@ Set variables on the corresponding process. The Compose demo supplies its own se
 
 ## Operational limits
 
-- Single Redis instance and one consumer group per queue. No cross-region or Redis Cluster support. Use one namespace and consistent retention settings across processes. The scheduler promotes up to 64 jobs and removes up to 100 expired DLQ entries per pass.
+- Standalone or Redis Cluster with one slot per namespace. Each priority lane uses a separate stream and consumer group. Multi-region operation requires a single writer and controlled infrastructure failover. Use one namespace and consistent retention settings across processes. The scheduler promotes up to 64 jobs and removes up to 100 expired DLQ entries per pass.
 - Redis AOF every second can lose recent writes on crash. The admission check reserves approximately 10% of configured Redis memory for existing work. Monitor rejected writes and memory. Lua isolates concurrent operations but cannot roll back arbitrary runtime errors. Reconcile unknown outcomes against the job state.
-- A grant counts as an attempt. Its lease protects Redis state only. A handler may run multiple times and must make external effects idempotent. Timeouts request interruption. Handlers that ignore it continue to consume capacity. Set a queue's deadlines to suit its workload.
-- Trust the local Redis network. Management and demo services have no user authentication. Keep them behind loopback or a secured private network. Avoid sensitive payloads. No application should depend on the optional recovery fixture.
+- A grant counts as an attempt. Its lease protects Redis state only. A handler may run multiple times and must make external effects idempotent. Timeouts request interruption. Handlers that ignore it continue to consume capacity. Set TASKFLOW_TIMEOUTS to override deadlines per type. Pass context.effectKey() to the downstream sink across retries and replays.
+- Direct Redis access is trusted. Host metrics require a separate bearer token outside demo mode. Health probes are public. Keep them behind loopback or a secured private network. Avoid sensitive payloads. No application should depend on the optional recovery fixture.
 - Test the build with Docker running. Use `mvn test` for the fast module checks and `mvn verify` for the full Testcontainers suite. The standalone Redis configuration check is `scripts/verify-redis.ps1`.
 
 ## Module boundaries

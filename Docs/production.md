@@ -1,0 +1,99 @@
+# TaskFlow deployment runbook
+
+This release supports an authenticated HTTP boundary, trusted Java clients, one distributed Redis namespace per application and planned single-writer handover. The repository tests local infrastructure. A deployment owner must supply credentials, network controls, reliable storage and recovery objectives. Do not use compose.demo.yml for a public endpoint.
+
+## 1. Build and reuse
+
+Use Java 21, Maven 3.9.x and Docker with Linux containers. Run these commands from the root. The last command validates the installed SDK independently of the reactor.
+
+```sh
+mvn clean install
+node scripts/check-auth.mjs
+node scripts/demo.mjs
+mvn -f samples/consumer/pom.xml compile
+```
+
+To keep other projects' Maven caches untouched, pass `"-Dmaven.repo.local=ABSOLUTE_PATH_TO_TASKFLOW/.tools/repository"` to both Maven commands. Replace the placeholder with the real absolute path. The [standalone example](../samples/consumer/pom.xml) imports dependency management and declares only taskflow-sdk. Review BOM alignment before importing into an existing application. For a shared release publish the parent and runtime artifacts to a controlled Maven registry under an immutable release version. The current 0.1.0-SNAPSHOT is for local integration.
+
+### Deployment images
+
+```sh
+docker build --target api -t taskflow-local/api:candidate .
+docker build --target scheduler -t taskflow-local/scheduler:candidate .
+docker build --target report-worker -t taskflow-local/report-worker:candidate .
+```
+
+Build from freshly verified artifacts. Runtime UID and GID are 10001. Mount a writable temporary directory for the JVM, read-only config and key files, and a shared writable /reports volume for the sample worker. Use a read-only root filesystem, drop capabilities, set CPU and memory limits with native memory headroom, and allow the shutdown grace period plus Redis timeout. Replace the example worker with your handler module for a real application. Keep management ports private.
+
+## 2. Authentication and isolation
+
+- Set TASKFLOW_REDIS_URI to your secret-managed Redis connection string. Use rediss with verified certificates on private networks, Redis ACLs and firewall rules. Do not put credentials in a tracked file or command line. The SDK, administration CLI and worker are trusted Redis clients. HTTP scopes do not constrain direct Redis access.
+- Use a separate namespace and credential boundary for each trust domain. Callers with jobs.read can read statuses across the configured application. Scope checks do not implement per-user ownership. Do not expose a shared application to unrelated tenants.
+- The API defaults to TASKFLOW_AUTH_MODE=jwt. Set TASKFLOW_JWT_ISSUER to the exact issuer, TASKFLOW_JWT_AUDIENCE to the intended audience, and TASKFLOW_JWT_PUBLIC_KEY to a mounted X.509 SubjectPublicKeyInfo PEM file for an RSA signing key of at least 2048 bits. Keep the private key at your identity provider. The static decoder expects RS256 and a valid expiry. Keep node clocks synchronized. Rotate keys by coordinating token issuance and a rolling restart. This release does not fetch remote JWKS.
+- Terminate TLS at a trusted gateway or configure Spring Boot TLS directly. Restrict access to the internal listener, cap requests at the proxy and apply caller quotas. Dispatch limits do not rate-limit HTTP clients.
+- Only the local demo sets TASKFLOW_AUTH_MODE=demo. This disables authentication. Never enable that setting in a production deployment.
+
+| Route | Required bearer token scope |
+| --- | --- |
+| POST /api/v1/jobs and /api/v1/jobs/scheduled | jobs.write |
+| GET /api/v1/jobs/{id} | jobs.read |
+| GET /api/v1/workers, /api/v1/queues/{queue}/stats and /actuator/prometheus | ops.read |
+| GET /actuator/health | No token, restrict at the network boundary |
+
+Workers and schedulers expose no listener unless TASKFLOW_METRICS_PORT is positive. When enabled outside demo mode, pass a separate randomly generated TASKFLOW_METRICS_TOKEN of at least 32 characters. Scrape with an Authorization Bearer header over a private protected link. Their basic health endpoints remain unauthenticated.
+
+## 3. Storage and cluster topology
+
+Use Redis 7.4 with Streams, ACLs, persistence, sufficient memory, noeviction and monitored replication. Configure identical mode, namespace and queue settings for all roles. Scripts require access to Redis scripting, INFO memory, TIME, stream groups, hashes, strings, lists, sets, sorted sets and expiry. Permit only trusted processes to invoke them. Verify operator commands separately.
+
+- Standalone is the default. It retains existing keys such as taskflow:jobs:ID.
+- Set TASKFLOW_REDIS_MODE=cluster and supply comma-separated seed URIs in TASKFLOW_REDIS_URI. Percent-encode commas inside credentials. Lettuce refreshes topology on redirects and periodically. All advertised node addresses and certificates must be reachable by clients.
+- Each cluster namespace uses one hash tag, for example {billing}:jobs:ID. One slot keeps multi-key transitions atomic. Distribute independent namespaces across slots. This does not scale one busy queue across multiple primaries.
+- A mode change does not move old keys. Drain old work, back up and reconcile deduplication windows before a cutover. The priority extension keeps the original stream for NORMAL. Stop old consumers and schedulers before enabling the new lanes. Allow older grants to drain or expire. Never run the old, region-unaware runtime after enabling regional fencing.
+- Review memory pressure, oldest pending work, stale completions, DLQ growth, CPU, disk fsync, replication lag and reconnects. Configure alerts for actual service objectives. Redis admission begins rejecting new work around 90% of the configured memory budget.
+
+## 4. Controlled handover between regions
+
+Use a shared authoritative deployment or a managed replication topology with a single writable endpoint. Independent writable Redis deployments cannot fence each other. The regional guard is an application safety measure, not an infrastructure consensus service. Restrict region administration to operators with separate credentials and a change window.
+
+1. Configure TASKFLOW_REGION on every role and direct client, for example east or west. With regional mode configured and no active record, writes are closed. On the initial writer only, run `node scripts/taskflow.mjs activate none`. Record the returned token, for example east:1. Check it with `node scripts/taskflow.mjs region show`.
+2. Before planned handover, stop ingress, drain work and suspend scheduling. On the current writer, run `node scripts/taskflow.mjs fence east:1`. Save the returned barrier, for example !fenced:2. Workers cannot complete or renew while fenced. Quiesce any external effects.
+3. Confirm the destination replica has the exact barrier and required data. Verify persistence, replication offsets and the infrastructure write fence on the source. If any check fails, stop. Never promote solely on a timeout.
+4. For a replicated topology, promote using the provider's controlled procedure and change routing. A shared authoritative endpoint only needs the application handover. With TASKFLOW_REGION=west, run `node scripts/taskflow.mjs activate '!fenced:2'` on the authorized writer. Check west:3, readiness, pending entries and duplicate protection before reopening ingress. A standby process can read state but must not accept traffic.
+5. For failback, resynchronize the old database before repeating the process in reverse. Never restore a stale authority key as a shortcut. Isolate a failed primary from clients before unplanned promotion and reconcile lost writes against an independent ledger.
+
+The local handover test waits for replication and promotes a real replica. The cluster test uses three primaries. They are separate tests. No cross-region WAN latency, production failover automation or zero-data-loss claim is implied. Asynchronous failover can lose acknowledged writes and roll back fencing state.
+
+## 5. Scheduling, fairness and deadlines
+
+- Add `"priority":"HIGH"`, NORMAL or LOW to a job. The weighted cycle is 6:3:1 under continuous backlog. Redis shares the cursor across workers. Empty lanes are skipped. FIFO applies to initial delivery within a lane, not completion order. Retries and replays preserve priority.
+- Run `node scripts/taskflow.mjs limit default 50` for up to 50 dispatches per rolling second across consumers of default. Zero disables it. Redis counts successful delivery transfers including recovery. A denied poll consumes no handler attempt. Rate changes do not cancel in-flight jobs.
+- Set TASKFLOW_TIMEOUTS on workers to a JSON object such as `{"report.generate":90000,"email.send":5000}`. Up to 128 entries, 50 through 86400000 ms. Other handlers use TASKFLOW_TIMEOUT_MS. The grant includes the selected deadline. Java interruption is cooperative.
+- Set TASKFLOW_CRON_FILE on schedulers to an absolute path matching [cron.example.json](../scripts/cron.example.json). Use unique names per queue, a named time zone and Spring six-field schedules including seconds. Keep the file identical across replicas. The scheduler samples Redis time, atomically advances the last occurrence with job creation, and ignores stale contenders. Do not combine cron with delay or a producer key. It checks the current second at first start. After a gap it emits only the latest missed occurrence within 60 seconds. Schedule definitions are loaded on restart. Use a new name when replacing schedule identity.
+- Run a scheduler for every active queue even if no cron file is configured. Retry promotion and DLQ cleanup rely on it.
+
+## 6. External effects
+
+Use context.effectKey() across redelivery and DLQ replay. It defaults to the first job ID. For independently submitted jobs representing one business action, use a domain key such as the invoice ID, including tenant and operation. Preserve receipts for the full retry and replay horizon.
+
+For external HTTP calls pass a stable key using the provider's idempotency mechanism and reconcile uncertain responses. For JDBC, provision [receipts.sql](../scripts/receipts.sql) in the same database as the effect, with the operation/key pair as its only unique constraint. JdbcEffects.once requires a fresh auto-commit connection and SQLSTATE 23505 on duplicate receipt. The bundled test uses H2 in PostgreSQL mode. Verify your actual database, pool and migration before deployment.
+
+```java
+JdbcEffects.once(dataSource, "invoice.post", context.effectKey(), tx -> {
+    try (var statement = tx.prepareStatement("INSERT INTO journal(invoice_id) VALUES (?)")) {
+        statement.setLong(1, invoiceId);
+        statement.executeUpdate();
+    }
+});
+```
+
+Do not call external services inside the callback. The receipt and effect must commit or roll back in the same transaction. Use a transactional outbox for outgoing events. Neither this helper nor Redis can guarantee exactly-once arbitrary side effects.
+
+## 7. Release checks and rollback
+
+1. Run the full integration suite and authentication checks. Verify backups, key rotation, scope isolation, quotas and certificates in staging. Run representative soak tests and measure recovery point and time objectives.
+2. Take an encrypted, consistent provider snapshot or Redis-native backup of every shard, including the authority record. Back up the report volume and business ledger separately. Record offsets and the deployment version.
+3. Restore into an isolated network with workers and producers disabled. Verify scheduling cursors, TTLs, pending entries, receipts and DLQ references. Fence previous writers before enabling a restored namespace. Reconcile uncertain jobs and external effects before replay.
+4. On a failed release stop admissions, drain or fence, and revert to a compatible image. Roll back storage only under the restore procedure. An older binary cannot safely process new priority lanes or honor regional fencing.
+
+References: [Redis Cluster consistency](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), [Redis script key declaration](https://redis.io/docs/latest/develop/programmability/eval-intro/), [Spring JWT validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html), [Spring cron syntax](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/support/CronExpression.html).

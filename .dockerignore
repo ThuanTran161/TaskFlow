@@ -1,0 +1,9 @@
+**
+!taskflow-server/
+!taskflow-examples/
+!taskflow-scheduler/
+!taskflow-*/target/
+!taskflow-*/target/classes/
+!taskflow-*/target/classes/**
+!taskflow-*/target/lib/
+!taskflow-*/target/lib/*.jar

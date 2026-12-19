@@ -8,7 +8,7 @@
 > **Core infrastructure:** Redis Streams\
 > **Build system:** Maven\
 > **Deployment:** Docker Compose\
-> **Status:** Phases 0–8 implemented and verified locally. See the [build guide](../README.md).
+> **Status:** Phases 0–8 and the section 19 extensions are implemented and tested locally. See the [build guide](../README.md).
 >
 > This document is the source of truth for implementation. Read it
 > before changing code. Implement in small, testable phases; do not
@@ -1172,7 +1172,7 @@ The first portfolio-ready release is done only when:
 
 ### Implementation notes
 
-See the [runbook](../README.md), [phase record](implementation.md), [failure scenarios](failure-scenarios/README.md) and [measurements](benchmarks/README.md). Early API sketches describe the design target. The implementation uses Jobs.Request, TaskRegistry.register and TaskFlowClient. Handlers return normally on success and throw on failure. SDK and API share the RedisStore submission path. One Lua resource shares guards across operations. Each worker process applies a timeout to its queue. Use separate queues for different deadlines. The optional recovery fixture is test-only. Verification covers standalone Redis locally. Redis Cluster and production authentication remain outside scope.
+See the [runbook](../README.md), [phase record](implementation.md), [failure scenarios](failure-scenarios/README.md) and [measurements](benchmarks/README.md). Early API sketches describe the design target. The implementation uses Jobs.Request, TaskRegistry.register and TaskFlowClient. Handlers return normally on success and throw on failure. SDK and API share the RedisStore submission path. One Lua resource shares guards across operations. Use TASKFLOW_TIMEOUTS for per-task deadlines. The optional recovery fixture is test-only. Section 19 adds cluster routing, scoped JWT access and controlled handover. Verification is local.
 
 ## 17. Engineering rules for the coding agent
 
@@ -1238,3 +1238,20 @@ Start with **Phase 0 only**.
 
 The long-term goal is a reliable, measurable and reusable distributed
 task-processing framework---not merely a demo that appears to work.
+
+## 19. Production extension for reuse
+
+This section supersedes the corresponding initial exclusions in sections 1.2 and 15. Preserve standalone Redis and legacy jobs. Delivery remains at least once, with no exactly-once guarantee for external effects.
+
+| Capability | Acceptance |
+|---|---|
+| Access control | JWT by default. Check signature, issuer, audience, expiry and scopes. Explicit opt-in demo mode. Verify 401, 403 and successful calls. |
+| Redis Cluster | Lettuce routing, one hash slot per namespace and declared Lua keys. Test dedupe, retry, ACK and history against three primaries. |
+| Multiple regions | One writer region at a time. Conditional handover with increasing generations. Reject late completions and exercise failback. Never promote based on connectivity loss alone. |
+| Deadlines and effects | Apply per-type timeouts at grant. Preserve the business effect key through retries and replays. Verify atomic publication at the sink. |
+| Priority | HIGH, NORMAL and LOW with 6:3:1 service under saturation and FIFO within each lane. Old jobs default to NORMAL. |
+| Rate limit | Share queue limits across workers in Redis. Throttling must not consume attempts. |
+| Cron | Six fields, explicit time zone and unique identity per scheduled instant. Concurrent schedulers cannot duplicate a firing. |
+| Operations | Document SDK reuse, permissions, handover, backup, restore, limits and clean verification. |
+
+Validate the target deployment separately before release. See the [production runbook](production.md).

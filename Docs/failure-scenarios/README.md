@@ -5,7 +5,7 @@ Run from the checkout root with JDK 21, Maven 3.9.x, Node 20+ and Docker Compose
 | Experiment | Command | Evidence |
 | --- | --- | --- |
 | API and worker in separate JVMs | `node scripts/smoke.mjs` after building | A job submitted before the consumer group exists succeeds on attempt one |
-| Recovery fixture | `mvn -pl taskflow-tests -am verify -Dit.test=FlowIT#compareSinks` | See taskflow-tests/target/recovery for the timeline and observations |
+| Recovery fixture | `mvn -pl taskflow-tests -am verify "-Dit.test=FlowIT#compareSinks"` | See taskflow-tests/target/recovery for the timeline and observations |
 | Queue under failure | `mvn clean verify` | Failsafe runs FlowIT against a real Redis container |
 | Report demo | `node scripts/demo.mjs` after building | 1,000 distinct IDs, successful terminal states, 1,000 CSV files, repeated attempts |
 | Worker scaling | `node scripts/benchmark.mjs results.csv` after building | [Benchmark methodology](../benchmarks/README.md) |
@@ -59,7 +59,7 @@ sequenceDiagram
   B->>R: Complete and ACK
 ```
 
-The Compose demo waits for 12 publications on three saturated workers before killing one. The surviving workers must recover the abandoned entries. The sample uses atomic hard links on the shared reports volume. Filesystems without hard-link support need another sink. A crash during file creation can leave temporary files. DLQ replay creates a new job ID, so use a domain-level business key for deduplication across replays.
+The Compose demo waits for 12 publications on three saturated workers before killing one. The surviving workers must recover the abandoned entries. The sample uses atomic hard links on the shared reports volume. Filesystems without hard-link support need another sink. A crash during file creation can leave temporary files. DLQ replay creates a new job ID but keeps context.effectKey() for the original effect. Use a domain-level business key for separate submissions that represent one action.
 
 ## Optional handler check
 

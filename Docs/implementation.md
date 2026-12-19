@@ -33,3 +33,7 @@ The measured matrix contains 24 configurations. For I/O with platform threads, t
 ## Phase 8 - ship report demo, queue controls and verified deployment guide
 
 The clean export demonstrated delayed delivery, 100 concurrent submissions, retry exhaustion and 1,000 CSV reports despite killing one of three workers after publication. Run node scripts/demo.mjs after mvn clean verify. The sample is local-only.
+
+## Section 19 - production extensions
+
+The local qualification run passed 5 fast tests and 18 integration tests. ClusterIT used three Redis primaries. HandoverIT replicated the authority barrier before promoting a second Redis process. FlowIT exercised controlled failback, weighted ordering, a shared rolling limit and competing cron schedulers. JdbcEffectsTest used H2 in PostgreSQL compatibility mode. The separate HTTP access check verified JWT and role decisions. The [operations guide](production.md) lists outstanding environment-specific checks.
