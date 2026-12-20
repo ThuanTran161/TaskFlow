@@ -31,15 +31,22 @@ class AccessPolicy {
       http.oauth2ResourceServer(server -> server.jwt(jwt -> jwt.decoder(decoder)));
       http.authorizeHttpRequests(
           auth ->
-              auth.requestMatchers(HttpMethod.GET, "/actuator/health")
+              auth.requestMatchers(
+                      HttpMethod.GET,
+                      "/actuator/health",
+                      "/ops/index.html",
+                      "/ops/console.css",
+                      "/ops/console.js")
                   .permitAll()
                   .requestMatchers(HttpMethod.POST, "/api/v1/jobs", "/api/v1/jobs/scheduled")
                   .hasAuthority("SCOPE_jobs.write")
-                  .requestMatchers(HttpMethod.GET, "/api/v1/jobs/*")
+                  .requestMatchers(HttpMethod.GET, "/api/v1/jobs/*", "/api/v1/jobs/*/events")
                   .hasAuthority("SCOPE_jobs.read")
                   .requestMatchers(
                       HttpMethod.GET,
                       "/actuator/prometheus",
+                      "/ws/ops",
+                      "/api/v1/ops/events",
                       "/api/v1/queues/*/stats",
                       "/api/v1/workers")
                   .hasAuthority("SCOPE_ops.read")

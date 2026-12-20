@@ -30,7 +30,7 @@ const id = docker('run','--rm','--name','taskflow-auth-'+randomUUID(),'-d','-p',
 let child;
 try {
   const env = { ...process.env, SERVER_PORT:String(port), SERVER_ADDRESS:'127.0.0.1',
-    TASKFLOW_REDIS_URI:'redis://'+docker('port',id,'6379/tcp'), TASKFLOW_AUTH_MODE:'jwt',
+    TASKFLOW_REDIS_URI:'redis://'+docker('port',id,'6379/tcp'), TASKFLOW_AUTH_MODE:'jwt', TASKFLOW_MAX_OUTSTANDING:'1',
     TASKFLOW_JWT_PUBLIC_KEY:pem,TASKFLOW_JWT_ISSUER:issuer,TASKFLOW_JWT_AUDIENCE:audience };
   child=spawn('java',['-Xmx192m','-cp','taskflow-server/target/classes'+delimiter+'taskflow-server/target/lib/*',
     'io.github.thuantran161.taskflow.server.TaskFlowServer'], {env,stdio:'inherit',windowsHide:true});
@@ -54,7 +54,30 @@ try {
   assert.equal((await get(path,'jobs.write')).status,403);
   assert.equal((await get('/actuator/prometheus','jobs.read')).status,403);
   assert.equal((await get('/actuator/prometheus','ops.read')).status,200);
-  console.log('PASS JWT and role checks');
+  const full=await post(token('jobs.write'));
+  assert.equal(full.status,429);
+  assert.equal(full.headers.get('retry-after'),'1');
+  assert.equal((await fetch(base+'/ops/index.html')).status,200);
+  assert.equal((await get('/api/v1/ops/events','jobs.read')).status,403);
+  assert.equal((await get(path+'/events','ops.read')).status,403);
+  assert.equal((await get('/api/v1/jobs/missing/events','jobs.read')).status,404);
+  assert.equal((await get('/ws/ops','jobs.read')).status,403);
+  for(const [url,scope,expected] of [['/api/v1/ops/events','ops.read','"ready":1'],[path+'/events','jobs.read','"QUEUED"']]){
+    const events=await fetch(base+url,{signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+token(scope)}});
+    assert.equal(events.status,200);
+    const reader=events.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text='';
+    while(!text.includes('\n\n')){
+      const {value,done}=await reader.read();
+      if(done)break;
+      text+=value;
+    }
+    await reader.cancel();
+    assert.ok(text.includes(expected));
+  }
+  execFileSync('java',['scripts/CheckSocket.java','ws://127.0.0.1:'+port+'/ws/ops'],
+    {env:{...process.env,CHECK_TOKEN:token('ops.read')},stdio:'inherit',timeout:40000,windowsHide:true});
+  console.log('PASS JWT, admission, dashboard, SSE and STOMP checks');
 } finally {
   child?.kill();
   docker('rm','-f',id);
