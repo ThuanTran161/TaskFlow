@@ -28,6 +28,8 @@ can check progress even if the original HTTP connection has closed.
 The framework owns delivery and recovery. The application owns report
 generation and safe handling of repeated executions.
 
+[Architecture](diagrams/architecture.en.svg) · [Job lifecycle and recovery](diagrams/job-lifecycle.en.svg) · [CSV example sequence](diagrams/report-sequence.en.svg)
+
 TaskFlow is a reusable, Redis-backed distributed task-processing
 framework. It allows an application to submit background jobs and lets
 independently running worker processes execute those jobs reliably.
@@ -1255,3 +1257,12 @@ This section supersedes the corresponding initial exclusions in sections 1.2 and
 | Operations | Document SDK reuse, permissions, handover, backup, restore, limits and clean verification. |
 
 Validate the target deployment separately before release. See the [production runbook](production.md).
+
+## 20. Admission and live operations
+
+- Separate deadline, renewal and heartbeat scheduling. Stop polling and drain active jobs within the grace period. Handlers must cooperate with interruption.
+- `TASKFLOW_ADAPTIVE=true` varies permits from one to `TASKFLOW_CONCURRENCY`. On pressure halve the limit and allow current jobs to drain. Increase by one on eligible healthy samples. Fixed capacity remains the default.
+- All producers of a queue must agree on `TASKFLOW_MAX_OUTSTANDING` (default zero). Redis checks duplicates first, then counts ready, pending, scheduled and retry work. A full queue returns HTTP 429 or SDK `Jobs.QueueFull`.
+- The dashboard at `/ops/index.html` uses SSE with `ops.read` for queue and worker data. Tracking one job requires `jobs.read`. STOMP at `/ws/ops` requires `ops.read` on upgrade and supports subscriptions and session-specific refresh. Snapshots may skip intermediate states. Redis remains authoritative.
+- With an installed OpenTelemetry SDK or Java agent, propagate W3C traceparent between submission and execution attempts. Exclude payloads, tokens and baggage from TaskFlow span attributes.
+- The [multi-producer load test](benchmarks/README.md) checks distinct job IDs and terminal outcomes, retries, p95 and p99. Repeat it on the deployment topology before setting limits. See the [diagrams](diagrams/TaskFlow.en.pdf).

@@ -97,3 +97,25 @@ Do not call external services inside the callback. The receipt and effect must c
 4. On a failed release stop admissions, drain or fence, and revert to a compatible image. Roll back storage only under the restore procedure. An older binary cannot safely process new priority lanes or honor regional fencing.
 
 References: [Redis Cluster consistency](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), [Redis script key declaration](https://redis.io/docs/latest/develop/programmability/eval-intro/), [Spring JWT validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html), [Spring cron syntax](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/support/CronExpression.html).
+
+## 8. Live operations
+
+The static shell at `/ops/index.html` contains no queue data. Supply an access token with `ops.read` in JWT mode. Add `jobs.read` to watch an individual job. The console keeps the token in page memory and uses an Authorization header. Disconnect clears the counters and token. Use HTTPS and disable proxy buffering on event streams. Keep demo mode local.
+
+| Transport | Request | Behavior |
+| --- | --- | --- |
+| SSE | GET /api/v1/ops/events | TASKFLOW_QUEUE, counts and up to 100 matching workers from the latest 1,000 |
+| SSE | GET /api/v1/jobs/{id}/events | Requires jobs.read. Closes after a terminal status. Missing IDs return 404 |
+| STOMP 1.2 | /ws/ops | Send the ops.read bearer token during the HTTP upgrade. Use SSE for browsers that cannot set upgrade headers |
+
+SSE emits JSON `snapshot` events roughly every two seconds. The API caches the overview for one second. Snapshots can skip intermediate states. Reconnect with a fresh token on expiry and reconcile against GET job status. Per API instance, the limits are 64 SSE viewers and 64 WebSocket sessions. Each session lasts up to five minutes or JWT expiry. Limit connections and message rates at the gateway.
+
+STOMP clients set the subscription ID to the exact destination. Subscribe to `/topic/overview` for counts, `/topic/workers` for heartbeats or `/app/snapshot` for a single combined response. To request updates, subscribe to `/user/queue/snapshot`, then SEND an empty frame to `/app/refresh`. Only that session receives the reply. Other client sends are rejected. See [CheckSocket](../scripts/CheckSocket.java). Run `node scripts/check-auth.mjs` after packaging with JDK 21, Node 20+ and Docker. The last negative test intentionally logs a rejected SEND.
+
+## 9. Worker tuning and traces
+
+- Set `TASKFLOW_MAX_OUTSTANDING` consistently on all producers including the API, SDK, replay tools and scheduler. Lua checks duplicates before counting ready, pending, scheduled and retry work. Zero disables this per-queue limit. Older or differently configured writers can bypass it. Reserve space for future jobs and monitor Redis memory separately.
+- On HTTP 429, honor Retry-After (one second minimum), add jitter and reuse the idempotency key. The SDK throws `Jobs.QueueFull`. Cron stops admission for that tick and continues promoting due work. Monitor `taskflow_admission_rejected_total`.
+- With `TASKFLOW_ADAPTIVE=true`, start at `TASKFLOW_CONCURRENCY` (default 4). About once per second, halve the worker limit on timeout, Redis read or renewal pressure, or CPU at least 90%. Recover one slot on a saturated sample below 75% CPU. The floor is one. Existing jobs drain before new permits become available. CPU samples depend on host and container configuration. Compare queue age, downstream saturation and `taskflow_worker_capacity` before enabling broadly.
+- Deadlines run on a dedicated timer. Up to 16 threads renew leases. Heartbeat runs separately. Redis access still shares a connection and outages can invalidate leases. Check `taskflow_lease_renew_duration_seconds`, timeouts and recoveries. Allow at least the grace period plus Redis command timeout on shutdown. Handler interruption is cooperative.
+- Install a configured global OpenTelemetry SDK before opening TaskFlow, or attach a configured Java agent to each producer and worker. The application controls sampling and export. Producer and consumer spans include child spans for Redis scripts when recording. Only W3C traceparent is propagated, with the trace ID retained for lookup. No exporter ships with the runtime. The integration test uses an in-memory exporter. Verify collector delivery and redaction in staging.

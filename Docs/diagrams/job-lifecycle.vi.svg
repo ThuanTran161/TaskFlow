@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 940" width="1440" height="940" role="img" aria-labelledby="title desc" font-family="Segoe UI, Arial, sans-serif" xml:lang="vi">
+<title id="title">TaskFlow · Vòng đời và phục hồi job</title>
+<desc id="desc">Job hẹn giờ và job thử lại quay về QUEUED khi đến hạn. Mỗi lần chạy nhận một lease mới.</desc>
+<rect x="0" y="0" width="1440" height="940" rx="0" fill="#ffffff" stroke="none" stroke-width="1.8" />
+<rect x="48" y="37" width="6" height="63" rx="0" fill="#006d63" stroke="none" stroke-width="1.8" />
+<text x="73" y="53" text-anchor="start" font-size="16" fill="#006d63" font-weight="700" letter-spacing="1.7">TASKFLOW     /     LUỒNG ĐIỀU KHIỂN</text>
+<text x="72" y="100" text-anchor="start" font-size="39" fill="#102d49" font-weight="700" letter-spacing="0">Vòng đời và phục hồi job</text>
+<text x="1392" y="60" text-anchor="end" font-size="23" fill="#102d49" font-weight="700" letter-spacing="0">02   /   03</text>
+<text x="1392" y="97" text-anchor="end" font-size="18" fill="#425e76" font-weight="400" letter-spacing="0">Java 21    ·    Redis Streams</text>
+<path d="M48 128H1392" stroke="#102d49" stroke-width="2" fill="none" stroke-linejoin="round" />
+<path d="M48 856H1392" stroke="#afc4d3" stroke-width="1.5" fill="none" stroke-linejoin="round" />
+<text x="48" y="900" text-anchor="start" font-size="20" fill="#102d49" font-weight="400" letter-spacing="0">Redis từ chối kết quả của phiên bản cũ. Handler cần dùng lại effectKey để tránh ghi trùng vào hệ thống đích.</text>
+<circle cx="62" cy="260" r="11" stroke="#102d49" stroke-width="2.2" fill="#102d49"/>
+<path d="M74 260H131" stroke="#425e76" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(131 260) rotate(0)" stroke="#425e76" stroke-width="2" fill="#425e76" d="M-11-6L0 0l-11 6"/>
+<text x="106" y="232" text-anchor="middle" font-size="17" fill="#425e76" font-weight="600" letter-spacing="0">Gửi job</text>
+<path d="M218 200l84 60-84 60-84-60Z" stroke="#102d49" stroke-width="2" fill="#ffffff" stroke-linejoin="round" />
+<text x="218" y="256" text-anchor="middle" font-size="19" fill="#102d49" font-weight="700" letter-spacing="0">Có hẹn</text>
+<text x="218" y="280" text-anchor="middle" font-size="17" fill="#425e76" font-weight="400" letter-spacing="0">giờ?</text>
+<path d="M302 260H391" stroke="#425e76" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(391 260) rotate(0)" stroke="#425e76" stroke-width="2" fill="#425e76" d="M-11-6L0 0l-11 6"/>
+<text x="345" y="243" text-anchor="middle" font-size="17" fill="#425e76" font-weight="600" letter-spacing="0">Không</text>
+<rect x="394" y="216" width="208" height="88" rx="18" fill="#edf4fc" stroke="#20589a" stroke-width="1.8" />
+<text x="498" y="252" text-anchor="middle" font-size="22" fill="#20589a" font-weight="700" letter-spacing="0">QUEUED</text>
+<text x="498" y="282" text-anchor="middle" font-size="18" fill="#102d49" font-weight="400" letter-spacing="0">Chờ worker</text>
+<path d="M602 260H682" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(682 260) rotate(0)" stroke="#20589a" stroke-width="2" fill="#20589a" d="M-11-6L0 0l-11 6"/>
+<text x="642" y="241" text-anchor="middle" font-size="17" fill="#20589a" font-weight="600" letter-spacing="0">Lease</text>
+<rect x="685" y="216" width="216" height="88" rx="18" fill="#e5f5ef" stroke="#006d63" stroke-width="1.8" />
+<text x="793" y="252" text-anchor="middle" font-size="22" fill="#006d63" font-weight="700" letter-spacing="0">RUNNING</text>
+<text x="793" y="282" text-anchor="middle" font-size="18" fill="#102d49" font-weight="400" letter-spacing="0">Thực thi handler</text>
+<path d="M901 260H957" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(957 260) rotate(0)" stroke="#006d63" stroke-width="2" fill="#006d63" d="M-11-6L0 0l-11 6"/>
+<path d="M1044 200l84 60-84 60-84-60Z" stroke="#102d49" stroke-width="2" fill="#ffffff" stroke-linejoin="round" />
+<text x="1044" y="256" text-anchor="middle" font-size="19" fill="#102d49" font-weight="700" letter-spacing="0">Kết quả</text>
+<text x="1044" y="280" text-anchor="middle" font-size="17" fill="#425e76" font-weight="400" letter-spacing="0">xử lý?</text>
+<path d="M1128 260H1175" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(1175 260) rotate(0)" stroke="#006d63" stroke-width="2" fill="#006d63" d="M-11-6L0 0l-11 6"/>
+<text x="1152" y="241" text-anchor="middle" font-size="16" fill="#006d63" font-weight="600" letter-spacing="0">OK</text>
+<rect x="1178" y="216" width="212" height="88" rx="18" fill="#e5f5ef" stroke="#006d63" stroke-width="1.8" />
+<text x="1284" y="252" text-anchor="middle" font-size="22" fill="#006d63" font-weight="700" letter-spacing="0">SUCCEEDED</text>
+<text x="1284" y="282" text-anchor="middle" font-size="18" fill="#102d49" font-weight="400" letter-spacing="0">Hoàn thành</text>
+<path d="M218 320V448" stroke="#915215" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(218 448) rotate(90)" stroke="#915215" stroke-width="2" fill="#915215" d="M-11-6L0 0l-11 6"/>
+<text x="236" y="377" text-anchor="start" font-size="18" fill="#915215" font-weight="600" letter-spacing="0">Có</text>
+<rect x="106" y="451" width="224" height="88" rx="18" fill="#ffF6e6" stroke="#915215" stroke-width="1.8" />
+<text x="218" y="487" text-anchor="middle" font-size="22" fill="#915215" font-weight="700" letter-spacing="0">SCHEDULED</text>
+<text x="218" y="517" text-anchor="middle" font-size="18" fill="#102d49" font-weight="400" letter-spacing="0">Chờ thời điểm chạy</text>
+<path d="M330 495H454V307" stroke="#915215" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(454 307) rotate(270)" stroke="#915215" stroke-width="2" fill="#915215" d="M-11-6L0 0l-11 6"/>
+<text x="383" y="478" text-anchor="middle" font-size="17" fill="#915215" font-weight="600" letter-spacing="0">Đến hạn</text>
+<path d="M1044 320V495H915" stroke="#915215" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(915 495) rotate(180)" stroke="#915215" stroke-width="2" fill="#915215" d="M-11-6L0 0l-11 6"/>
+<text x="1025" y="389" text-anchor="end" font-size="18" fill="#915215" font-weight="600" letter-spacing="0">Lỗi tạm thời</text>
+<text x="1025" y="414" text-anchor="end" font-size="18" fill="#915215" font-weight="400" letter-spacing="0">còn lượt thử</text>
+<rect x="674" y="451" width="238" height="88" rx="18" fill="#ffF6e6" stroke="#915215" stroke-width="1.8" />
+<text x="793" y="487" text-anchor="middle" font-size="22" fill="#915215" font-weight="700" letter-spacing="0">RETRY_WAIT</text>
+<text x="793" y="517" text-anchor="middle" font-size="18" fill="#102d49" font-weight="400" letter-spacing="0">Chờ theo backoff</text>
+<path d="M674 495H541V307" stroke="#915215" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(541 307) rotate(270)" stroke="#915215" stroke-width="2" fill="#915215" d="M-11-6L0 0l-11 6"/>
+<text x="602" y="478" text-anchor="middle" font-size="17" fill="#915215" font-weight="600" letter-spacing="0">Đến hạn</text>
+<rect x="434" y="365" width="129" height="38" rx="3" fill="#ffffff" stroke="#425e76" stroke-width="1.8" />
+<text x="498" y="391" text-anchor="middle" font-size="18" fill="#102d49" font-weight="600" letter-spacing="0">Scheduler</text>
+<path d="M1086 290V350H1284V448" stroke="#a83834" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(1284 448) rotate(90)" stroke="#a83834" stroke-width="2" fill="#a83834" d="M-11-6L0 0l-11 6"/>
+<text x="1265" y="381" text-anchor="end" font-size="18" fill="#a83834" font-weight="600" letter-spacing="0">Lỗi vĩnh viễn</text>
+<text x="1265" y="406" text-anchor="end" font-size="18" fill="#a83834" font-weight="400" letter-spacing="0">hoặc hết lượt</text>
+<rect x="1178" y="451" width="212" height="88" rx="18" fill="#fff0ee" stroke="#a83834" stroke-width="1.8" />
+<text x="1284" y="487" text-anchor="middle" font-size="22" fill="#a83834" font-weight="700" letter-spacing="0">DEAD_LETTER</text>
+<text x="1284" y="517" text-anchor="middle" font-size="18" fill="#102d49" font-weight="400" letter-spacing="0">Tắt DLQ → FAILED</text>
+<path d="M48 594H1392" stroke="#afc4d3" stroke-width="1.5" fill="none" stroke-linejoin="round" />
+<text x="48" y="645" text-anchor="start" font-size="25" fill="#102d49" font-weight="700" letter-spacing="0">Trường hợp worker dừng trước khi xác nhận (ACK)</text>
+<circle cx="68" cy="710" r="18" stroke="#102d49" stroke-width="2.2" fill="#102d49"/>
+<text x="68" y="717" text-anchor="middle" font-size="19" fill="#ffffff" font-weight="700" letter-spacing="0">1</text>
+<text x="100" y="718" text-anchor="start" font-size="22" fill="#102d49" font-weight="700" letter-spacing="0">Giữ bản ghi</text>
+<text x="100" y="757" text-anchor="start" font-size="20" fill="#425e76" font-weight="400" letter-spacing="0">Redis giữ job chưa xác nhận</text>
+<text x="100" y="786" text-anchor="start" font-size="20" fill="#425e76" font-weight="400" letter-spacing="0">trong danh sách chờ.</text>
+<path d="M422 710h55" stroke="#425e76" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(477 710) rotate(0)" stroke="#425e76" stroke-width="2" fill="#425e76" d="M-11-6L0 0l-11 6"/>
+<circle cx="525" cy="710" r="18" stroke="#102d49" stroke-width="2.2" fill="#102d49"/>
+<text x="525" y="717" text-anchor="middle" font-size="19" fill="#ffffff" font-weight="700" letter-spacing="0">2</text>
+<text x="557" y="718" text-anchor="start" font-size="22" fill="#102d49" font-weight="700" letter-spacing="0">Nhận lại job</text>
+<text x="557" y="757" text-anchor="start" font-size="20" fill="#425e76" font-weight="400" letter-spacing="0">Worker dùng XAUTOCLAIM</text>
+<text x="557" y="786" text-anchor="start" font-size="20" fill="#425e76" font-weight="400" letter-spacing="0">rồi kiểm tra lease cũ.</text>
+<path d="M879 710h55" stroke="#425e76" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(934 710) rotate(0)" stroke="#425e76" stroke-width="2" fill="#425e76" d="M-11-6L0 0l-11 6"/>
+<circle cx="980" cy="710" r="18" stroke="#102d49" stroke-width="2.2" fill="#102d49"/>
+<text x="980" y="717" text-anchor="middle" font-size="19" fill="#ffffff" font-weight="700" letter-spacing="0">3</text>
+<text x="1012" y="718" text-anchor="start" font-size="22" fill="#102d49" font-weight="700" letter-spacing="0">Cấp phiên bản mới</text>
+<text x="1012" y="757" text-anchor="start" font-size="20" fill="#425e76" font-weight="400" letter-spacing="0">Chỉ chạy lại khi lease hết hạn</text>
+<text x="1012" y="786" text-anchor="start" font-size="20" fill="#425e76" font-weight="400" letter-spacing="0">và job còn lượt thử.</text>
+</svg>

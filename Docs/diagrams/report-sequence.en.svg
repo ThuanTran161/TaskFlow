@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 940" width="1440" height="940" role="img" aria-labelledby="title desc" font-family="Segoe UI, Arial, sans-serif" xml:lang="en">
+<title id="title">TaskFlow · Generating a CSV report over HTTP</title>
+<desc id="desc">The API returns the job ID. A worker publishes the file before acknowledging delivery. The client then queries status.</desc>
+<rect x="0" y="0" width="1440" height="940" rx="0" fill="#ffffff" stroke="none" stroke-width="1.8" />
+<rect x="48" y="37" width="6" height="63" rx="0" fill="#006d63" stroke="none" stroke-width="1.8" />
+<text x="73" y="53" text-anchor="start" font-size="16" fill="#006d63" font-weight="700" letter-spacing="1.7">TASKFLOW     /     SEQUENCE DIAGRAM</text>
+<text x="72" y="100" text-anchor="start" font-size="39" fill="#102d49" font-weight="700" letter-spacing="0">Generating a CSV report over HTTP</text>
+<text x="1392" y="60" text-anchor="end" font-size="23" fill="#102d49" font-weight="700" letter-spacing="0">03   /   03</text>
+<text x="1392" y="97" text-anchor="end" font-size="18" fill="#425e76" font-weight="400" letter-spacing="0">Java 21    ·    Redis Streams</text>
+<path d="M48 128H1392" stroke="#102d49" stroke-width="2" fill="none" stroke-linejoin="round" />
+<path d="M48 856H1392" stroke="#afc4d3" stroke-width="1.5" fill="none" stroke-linejoin="round" />
+<text x="48" y="900" text-anchor="start" font-size="20" fill="#102d49" font-weight="400" letter-spacing="0">202 confirms acceptance. A worker may start as soon as the job is queued, before the caller receives the HTTP response.</text>
+<rect x="49" y="163" width="192" height="54" rx="2" fill="#edf4fc" stroke="#20589a" stroke-width="1.8" />
+<text x="145" y="197" text-anchor="middle" font-size="21" fill="#20589a" font-weight="700" letter-spacing="0">Application</text>
+<path d="M145 217V828" stroke="#819bae" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<rect x="332" y="163" width="192" height="54" rx="2" fill="#edf4fc" stroke="#20589a" stroke-width="1.8" />
+<text x="428" y="197" text-anchor="middle" font-size="21" fill="#20589a" font-weight="700" letter-spacing="0">REST API</text>
+<path d="M428 217V828" stroke="#819bae" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<rect x="625" y="163" width="192" height="54" rx="2" fill="#f0f3f6" stroke="#102d49" stroke-width="1.8" />
+<text x="721" y="197" text-anchor="middle" font-size="21" fill="#102d49" font-weight="700" letter-spacing="0">Redis</text>
+<path d="M721 217V828" stroke="#819bae" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<rect x="915" y="163" width="192" height="54" rx="2" fill="#e5f5ef" stroke="#006d63" stroke-width="1.8" />
+<text x="1011" y="197" text-anchor="middle" font-size="21" fill="#006d63" font-weight="700" letter-spacing="0">ReportWorker</text>
+<path d="M1011 217V828" stroke="#819bae" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<rect x="1198" y="163" width="192" height="54" rx="2" fill="#e5f5ef" stroke="#006d63" stroke-width="1.8" />
+<text x="1294" y="197" text-anchor="middle" font-size="21" fill="#006d63" font-weight="700" letter-spacing="0">CSV directory</text>
+<path d="M1294 217V828" stroke="#819bae" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<rect x="139" y="247" width="12" height="137" rx="0" fill="#ffffff" stroke="#20589a" stroke-width="1.8" />
+<rect x="422" y="257" width="12" height="127" rx="0" fill="#ffffff" stroke="#20589a" stroke-width="1.8" />
+<rect x="715" y="299" width="12" height="45" rx="0" fill="#ffffff" stroke="#102d49" stroke-width="1.8" />
+<rect x="1005" y="427" width="12" height="202" rx="0" fill="#ffffff" stroke="#006d63" stroke-width="1.8" />
+<rect x="715" y="427" width="12" height="44" rx="0" fill="#ffffff" stroke="#102d49" stroke-width="1.8" />
+<rect x="1288" y="513" width="12" height="35" rx="0" fill="#ffffff" stroke="#006d63" stroke-width="1.8" />
+<rect x="715" y="586" width="12" height="43" rx="0" fill="#ffffff" stroke="#102d49" stroke-width="1.8" />
+<rect x="139" y="673" width="12" height="135" rx="0" fill="#ffffff" stroke="#20589a" stroke-width="1.8" />
+<rect x="422" y="686" width="12" height="122" rx="0" fill="#ffffff" stroke="#20589a" stroke-width="1.8" />
+<rect x="715" y="727" width="12" height="40" rx="0" fill="#ffffff" stroke="#102d49" stroke-width="1.8" />
+<path d="M151 257H420" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(420 257) rotate(0)" stroke="#20589a" stroke-width="2" fill="#20589a" d="M-11-6L0 0l-11 6"/>
+<text x="286.5" y="246" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">POST /api/v1/jobs</text>
+<path d="M434 299H713" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(713 299) rotate(0)" stroke="#20589a" stroke-width="2" fill="#20589a" d="M-11-6L0 0l-11 6"/>
+<text x="574.5" y="288" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">Submit · QUEUED</text>
+<path d="M715 344H436" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(436 344) rotate(180)" stroke="#20589a" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="574.5" y="333" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">jobId</text>
+<path d="M422 384H153" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(153 384) rotate(180)" stroke="#20589a" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="286.5" y="373" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">202 Accepted · jobId</text>
+<path d="M798 253h530l22 22v90h-552Z M1328 253v22h22" stroke="#afc4d3" stroke-width="1.6" fill="#f7f9fc" stroke-linejoin="round" />
+<text x="820" y="284" text-anchor="start" font-size="20" fill="#102d49" font-weight="700" letter-spacing="0">01    Acceptance</text>
+<text x="820" y="317" text-anchor="start" font-size="19" fill="#425e76" font-weight="400" letter-spacing="0">Redis stores the job before the API returns a jobId.</text>
+<text x="820" y="342" text-anchor="start" font-size="19" fill="#425e76" font-weight="400" letter-spacing="0">The caller may close the HTTP connection.</text>
+<path d="M1005 427H729" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(729 427) rotate(180)" stroke="#006d63" stroke-width="2" fill="#006d63" d="M-11-6L0 0l-11 6"/>
+<text x="866" y="416" text-anchor="middle" font-size="18" fill="#006d63" font-weight="600" letter-spacing="0">Read and request lease</text>
+<path d="M727 471H1003" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(1003 471) rotate(0)" stroke="#006d63" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="866" y="460" text-anchor="middle" font-size="18" fill="#006d63" font-weight="600" letter-spacing="0">RUNNING · lease</text>
+<path d="M1017 513H1286" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(1286 513) rotate(0)" stroke="#006d63" stroke-width="2" fill="#006d63" d="M-11-6L0 0l-11 6"/>
+<text x="1152.5" y="502" text-anchor="middle" font-size="18" fill="#006d63" font-weight="600" letter-spacing="0">Write {effectKey}.csv</text>
+<path d="M1288 548H1019" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(1019 548) rotate(180)" stroke="#006d63" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="1152.5" y="537" text-anchor="middle" font-size="18" fill="#006d63" font-weight="600" letter-spacing="0">File published</text>
+<path d="M1005 586H729" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(729 586) rotate(180)" stroke="#006d63" stroke-width="2" fill="#006d63" d="M-11-6L0 0l-11 6"/>
+<text x="866" y="575" text-anchor="middle" font-size="18" fill="#006d63" font-weight="600" letter-spacing="0">Commit outcome</text>
+<path d="M727 629H1003" stroke="#006d63" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(1003 629) rotate(0)" stroke="#006d63" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="866" y="618" text-anchor="middle" font-size="18" fill="#006d63" font-weight="600" letter-spacing="0">SUCCEEDED · ACK</text>
+<path d="M80 470h519l22 22v90h-541Z M599 470v22h22" stroke="#afc4d3" stroke-width="1.6" fill="#f7f9fc" stroke-linejoin="round" />
+<text x="102" y="501" text-anchor="start" font-size="20" fill="#102d49" font-weight="700" letter-spacing="0">02    Publication</text>
+<text x="102" y="534" text-anchor="start" font-size="19" fill="#425e76" font-weight="400" letter-spacing="0">Redelivery checks the contents of the existing file.</text>
+<text x="102" y="559" text-anchor="start" font-size="19" fill="#425e76" font-weight="400" letter-spacing="0">A mismatch causes a permanent failure.</text>
+<path d="M151 686H420" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(420 686) rotate(0)" stroke="#20589a" stroke-width="2" fill="#20589a" d="M-11-6L0 0l-11 6"/>
+<text x="286.5" y="675" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">GET /api/v1/jobs/{id}</text>
+<path d="M434 727H713" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" />
+<path transform="translate(713 727) rotate(0)" stroke="#20589a" stroke-width="2" fill="#20589a" d="M-11-6L0 0l-11 6"/>
+<text x="574.5" y="716" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">Read status</text>
+<path d="M715 767H436" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(436 767) rotate(180)" stroke="#20589a" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="574.5" y="756" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">SUCCEEDED</text>
+<path d="M422 808H153" stroke="#20589a" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path transform="translate(153 808) rotate(180)" stroke="#20589a" stroke-width="2" fill="none" d="M-11-6L0 0l-11 6"/>
+<text x="286.5" y="797" text-anchor="middle" font-size="18" fill="#20589a" font-weight="600" letter-spacing="0">200 OK · SUCCEEDED</text>
+<path d="M798 689h530l22 22v90h-552Z M1328 689v22h22" stroke="#afc4d3" stroke-width="1.6" fill="#f7f9fc" stroke-linejoin="round" />
+<text x="820" y="720" text-anchor="start" font-size="20" fill="#102d49" font-weight="700" letter-spacing="0">03    Status lookup</text>
+<text x="820" y="753" text-anchor="start" font-size="19" fill="#425e76" font-weight="400" letter-spacing="0">The API returns status. The shared folder holds the file.</text>
+<text x="820" y="778" text-anchor="start" font-size="19" fill="#425e76" font-weight="400" letter-spacing="0">Clients can also follow a job through SSE.</text>
+</svg>

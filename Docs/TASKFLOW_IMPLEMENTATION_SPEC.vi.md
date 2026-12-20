@@ -16,6 +16,8 @@ Ví dụ, ứng dụng gửi yêu cầu tạo báo cáo rồi trả ngay mã cô
 
 Sản phẩm chính là framework có thể tái sử dụng. Ứng dụng mẫu dùng để chứng minh khả năng tích hợp.
 
+[Kiến trúc](diagrams/architecture.vi.svg) · [Vòng đời và phục hồi job](diagrams/job-lifecycle.vi.svg) · [Luồng tạo báo cáo CSV](diagrams/report-sequence.vi.svg)
+
 ### 1.1 Mục tiêu thiết kế
 
 1. Chốt vòng đời job và cách xử lý sự cố trước khi tối ưu tốc độ.
@@ -664,3 +666,12 @@ Cần kiểm chứng riêng trên hạ tầng đích trước khi triển khai. 
 - TASKFLOW_CRON_FILE trỏ tới tệp JSON khai báo biểu thức sáu trường và múi giờ. Sau gián đoạn, chỉ bù lần gần nhất trong 60 giây. Giới hạn tốc độ tính cả việc thu hồi trên cửa sổ trượt một giây.
 - context.effectKey() ổn định qua retry và replay. JdbcEffects.once ghi biên nhận cùng giao dịch với thay đổi cơ sở dữ liệu. Tác động HTTP vẫn cần hệ thống đích phối hợp.
 - [Ví dụ ứng dụng Maven độc lập](../samples/consumer/pom.xml) và [kết quả đo](benchmarks/extension.csv) đi kèm. Xác minh chính sách mạng, TLS, phân quyền Redis, dự phòng và khôi phục từ bản sao lưu ở hạ tầng thật trước khi phát hành.
+
+## 20. Kiểm soát tải và giám sát
+
+- Worker dành bộ hẹn giờ riêng cho timeout, gia hạn lease và heartbeat. Khi tắt, dừng nhận việc rồi chờ các job đang chạy trong thời gian cấu hình. Handler cần xử lý tín hiệu ngắt.
+- `TASKFLOW_ADAPTIVE=true` điều chỉnh số chỗ cấp phát từ 1 đến `TASKFLOW_CONCURRENCY`. Khi có dấu hiệu quá tải, giảm một nửa và để các job đang chạy hoàn tất. Khi đủ điều kiện, tăng mỗi lần một chỗ. Mặc định giữ giới hạn cố định.
+- Mọi producer cùng hàng đợi phải đặt cùng `TASKFLOW_MAX_OUTSTANDING` (mặc định 0). Redis kiểm tra trùng trước khi đếm job sẵn sàng, đang chờ xác nhận và đang hẹn giờ hoặc thử lại. Khi đầy, API trả 429 và SDK báo `Jobs.QueueFull`.
+- Dashboard tại `/ops/index.html` dùng SSE để xem số liệu hàng đợi và worker với `ops.read`. Theo dõi riêng job cần `jobs.read`. STOMP tại `/ws/ops` yêu cầu `ops.read` khi nâng cấp HTTP, hỗ trợ đăng ký và yêu cầu cập nhật riêng cho phiên hiện tại. Các kênh này có thể bỏ qua trạng thái trung gian. Redis giữ trạng thái chính thức.
+- Khi ứng dụng cài OpenTelemetry SDK hoặc Java agent, nối span gửi việc với các lần thực thi bằng W3C traceparent. Không đưa payload, token hay baggage vào thuộc tính span của TaskFlow.
+- [Bài thử tải nhiều producer](benchmarks/README.md) kiểm tra số job duy nhất, trạng thái kết thúc, số lượt thử, p95 và p99. Chạy lại trên hạ tầng đích trước khi chọn giới hạn. Xem [sơ đồ](diagrams/TaskFlow.vi.pdf).

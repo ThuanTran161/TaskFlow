@@ -4,6 +4,10 @@ Run background jobs on independent Java 21 workers using Redis Streams. Submit t
 
 [English spec](Docs/TASKFLOW_IMPLEMENTATION_SPEC.md) · [Đặc tả tiếng Việt](Docs/TASKFLOW_IMPLEMENTATION_SPEC.vi.md) · [Failure scenarios](Docs/failure-scenarios/README.md) · [Measurements](Docs/benchmarks/README.md) · [Decisions](#design-decisions)
 
+[Architecture](#architecture) · [Job lifecycle](Docs/diagrams/job-lifecycle.en.svg) · [CSV request sequence](Docs/diagrams/report-sequence.en.svg) · [Sơ đồ tiếng Việt](Docs/diagrams/README.md)
+
+[Download the diagrams (PDF)](Docs/diagrams/TaskFlow.en.pdf) · [Báo cáo tiếng Việt (PDF)](Docs/diagrams/TaskFlow.vi.pdf) · [Live operations](Docs/production.md#8-live-operations)
+
 ## Before deploying
 
 Read the [production runbook](Docs/production.md) for JWT scopes, Redis Cluster, planned regional handover, per-task timeouts, weighted priority, queue limits and cron. The bundled demo explicitly opts out of authentication and publishes loopback ports. Never use it as a public deployment.
@@ -33,6 +37,8 @@ docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml port 
 ```
 
 Use the printed loopback address below. Allow time for the JVMs to initialize. Check `GET /actuator/health` before submitting. This PowerShell example gets the address automatically.
+
+Open `http://<printed-address>/ops/index.html` to follow the queue, recent workers and individual jobs. The demo uses loopback only. In JWT mode, use a token with `ops.read` and add `jobs.read` for job tracking.
 
 ```powershell
 $address = docker compose -p taskflow-local -f docker-compose.yml -f compose.demo.yml port api 8080
@@ -64,6 +70,9 @@ Outside the demo, send an RS256 bearer token. The API requires jobs.write to sub
 | GET /api/v1/jobs/{id} | Status, counts, UTC timestamps, trace ID and sanitized failure category |
 | GET /api/v1/queues/{queue}/stats | Ready, pending, scheduled, retry and dead counts |
 | GET /api/v1/workers | Up to 1,000 recent worker records |
+| GET /api/v1/ops/events | SSE snapshots of the configured queue and up to 100 recent workers with ops.read |
+| GET /api/v1/jobs/{id}/events | SSE job snapshots until a terminal state with jobs.read |
+| GET /ws/ops | STOMP WebSocket upgrade with ops.read on the HTTP handshake |
 | GET /actuator/health and /actuator/prometheus | Per-process health and low-cardinality metrics |
 
 Names use ASCII letters, digits, dots, underscores and hyphens, maximum 64 characters, starting with a letter or digit. HTTP bodies are limited to 96 KiB. Normalized JSON payloads are limited to 64 KiB. Attempts default to three including the first and are limited to 100. Identical live keys within one namespace, application, queue and type return the same ID. Changed input returns 409. Invalid input returns 400, missing status 404, oversized body 413, Redis failure 503. Retry ambiguous submissions with the same key.
@@ -137,11 +146,19 @@ Set variables on the corresponding process. The Compose demo supplies its own se
 
 ## Operational limits
 
+Set `TASKFLOW_MAX_OUTSTANDING` consistently across producers to bound a queue. A full queue returns HTTP 429 with Retry-After or throws `Jobs.QueueFull`. Default 0 disables the count limit. The worker's optional `TASKFLOW_ADAPTIVE=true` adjusts admission up to `TASKFLOW_CONCURRENCY`. [Configuration, tracing and load tests](Docs/production.md#9-worker-tuning-and-traces).
+
 - Standalone or Redis Cluster with one slot per namespace. Each priority lane uses a separate stream and consumer group. Multi-region operation requires a single writer and controlled infrastructure failover. Use one namespace and consistent retention settings across processes. The scheduler promotes up to 64 jobs and removes up to 100 expired DLQ entries per pass.
 - Redis AOF every second can lose recent writes on crash. The admission check reserves approximately 10% of configured Redis memory for existing work. Monitor rejected writes and memory. Lua isolates concurrent operations but cannot roll back arbitrary runtime errors. Reconcile unknown outcomes against the job state.
 - A grant counts as an attempt. Its lease protects Redis state only. A handler may run multiple times and must make external effects idempotent. Timeouts request interruption. Handlers that ignore it continue to consume capacity. Set TASKFLOW_TIMEOUTS to override deadlines per type. Pass context.effectKey() to the downstream sink across retries and replays.
 - Direct Redis access is trusted. Host metrics require a separate bearer token outside demo mode. Health probes are public. Keep them behind loopback or a secured private network. Avoid sensitive payloads. No application should depend on the optional recovery fixture.
 - Test the build with Docker running. Use `mvn test` for the fast module checks and `mvn verify` for the full Testcontainers suite. The standalone Redis configuration check is `scripts/verify-redis.ps1`.
+
+## Architecture
+
+![HTTP and Java producers share Redis with independent workers and schedulers](Docs/diagrams/architecture.en.svg)
+
+Follow the [job lifecycle](Docs/diagrams/job-lifecycle.en.svg) to see when retries return to the queue. The [CSV example](Docs/diagrams/report-sequence.en.svg) shows why a file can exist before the job reaches `SUCCEEDED`.
 
 ## Module boundaries
 
