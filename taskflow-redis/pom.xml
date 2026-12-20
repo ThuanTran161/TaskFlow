@@ -12,6 +12,10 @@
 
   <dependencies>
     <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-api</artifactId>
+    </dependency>
+    <dependency>
       <groupId>io.github.thuantran161.taskflow</groupId>
       <artifactId>taskflow-core</artifactId>
     </dependency>

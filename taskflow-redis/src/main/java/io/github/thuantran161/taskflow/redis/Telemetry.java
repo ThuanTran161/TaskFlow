@@ -16,11 +16,13 @@ public final class Telemetry implements AutoCloseable {
   private MeterRegistry metrics = new SimpleMeterRegistry();
   private HttpServer server;
   public final AtomicInteger active = new AtomicInteger();
+  public final AtomicInteger capacity = new AtomicInteger();
   public volatile long lastBeat = System.currentTimeMillis();
 
   public void bind(MeterRegistry registry, RedisStore store, String queue) {
     metrics = registry;
     metrics.gauge("taskflow.worker.active", active);
+    metrics.gauge("taskflow.worker.capacity", capacity);
     metrics.gauge("taskflow.queue.depth", store, s -> s.stats(queue).path("ready").asDouble());
     metrics.gauge(
         "taskflow.worker.heartbeat.age.seconds",

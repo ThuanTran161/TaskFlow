@@ -58,7 +58,14 @@ public final class CronSchedule {
         due = next.toInstant().toEpochMilli();
         next = rule.expression.next(next);
       }
-      if (due >= 0) store.fire(rule.job, rule.name, previous, due);
+      if (due >= 0) {
+        try {
+          store.fire(rule.job, rule.name, previous, due);
+        } catch (io.github.thuantran161.taskflow.core.Jobs.QueueFull full) {
+          // Leave the occurrence uncommitted. Promotion must still run to drain this queue.
+          return;
+        }
+      }
     }
     lastTick = now / 1000;
   }

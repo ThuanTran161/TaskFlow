@@ -38,6 +38,128 @@ class FlowIT {
   }
 
   @Test
+  void concurrentAdmissionCountsPendingAndScheduledButAcceptsDuplicates() throws Exception {
+    String url = "redis://" + redis.getHost() + ":" + redis.getMappedPort(6379);
+    try (var limited = new RedisStore(url, "limited", false, "", "{}", 3);
+        var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      limited.ensureGroup("bounded");
+      var request = new Request("test", 1, "bounded", 2, "same", 0L);
+      var id = limited.submit(request);
+      var lease = limited.start(limited.read("bounded", "owner"), 10000, 10000);
+      limited.submit(new Request("test", 2, "bounded", 2, null, 5000L));
+      var admitted = new AtomicInteger();
+      var tasks =
+          java.util.stream.IntStream.range(0, 32)
+              .mapToObj(
+                  i ->
+                      pool.submit(
+                          () -> {
+                            try {
+                              limited.submit(new Request("test", i, "bounded", 2, null, 0L));
+                              admitted.incrementAndGet();
+                            } catch (QueueFull expected) {
+                              /* Other producers lost the race for the last slot. */
+                            }
+                          }))
+              .toList();
+      for (var task : tasks) task.get();
+      assertEquals(1, admitted.get());
+      assertEquals(id, limited.submit(request));
+      assertTrue(limited.finish(lease, "SUCCEEDED", "", 0));
+      assertNotNull(limited.submit(new Request("test", 3, "bounded", 2, null, 0L)));
+    }
+  }
+
+  @Test
+  void deadlinesAreIndependentOfBlockedRedisRenewals() throws Exception {
+    var entered = new java.util.concurrent.CountDownLatch(3);
+    var interrupts = new java.util.concurrent.CountDownLatch(3);
+    var tasks =
+        new TaskRegistry()
+            .register(
+                "slow",
+                Integer.class,
+                (v, c) -> {
+                  entered.countDown();
+                  try {
+                    Thread.sleep(10000);
+                  } catch (InterruptedException stop) {
+                    interrupts.countDown();
+                    throw stop;
+                  }
+                });
+    String q = "isolated";
+    for (int i = 0; i < 3; i++) store.submit(new Request("slow", i, q, 2, null, 0L));
+    try (var worker = new Worker(store, tasks, q, new Worker.Options(3, true, 1100, 200, 1500))) {
+      Thread.startVirtualThread(worker::run);
+      assertTrue(entered.await(4, java.util.concurrent.TimeUnit.SECONDS));
+      assertEquals(
+          0, redis.execInContainer("redis-cli", "CLIENT", "PAUSE", "2400", "ALL").getExitCode());
+      assertTrue(interrupts.await(1700, java.util.concurrent.TimeUnit.MILLISECONDS));
+    }
+    assertTrue(store.healthy());
+  }
+
+  @Test
+  void shutdownDrainsAnActiveHandlerBeforeClosingStore() throws Exception {
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var tasks =
+        new TaskRegistry()
+            .register(
+                "slow",
+                Integer.class,
+                (v, c) -> {
+                  entered.countDown();
+                  Thread.sleep(250);
+                });
+    var id = store.submit(new Request("slow", 1, "drain", 2, null, 0L)).jobId();
+    var worker = new Worker(store, tasks, "drain", new Worker.Options(1, false, 5000, 2000, 1500));
+    var thread = Thread.startVirtualThread(worker::run);
+    try {
+      assertTrue(entered.await(4, java.util.concurrent.TimeUnit.SECONDS));
+    } finally {
+      worker.close();
+    }
+    thread.join(2000);
+    assertFalse(thread.isAlive());
+    assertEquals(State.SUCCEEDED, store.status(id).status());
+  }
+
+  @Test
+  void tracesLinkSubmissionAndExecutionThroughRedis() {
+    io.opentelemetry.api.GlobalOpenTelemetry.resetForTest();
+    var exporter = io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter.create();
+    var provider =
+        io.opentelemetry.sdk.trace.SdkTracerProvider.builder()
+            .addSpanProcessor(
+                io.opentelemetry.sdk.trace.export.SimpleSpanProcessor.create(exporter))
+            .build();
+    var sdk =
+        io.opentelemetry.sdk.OpenTelemetrySdk.builder()
+            .setTracerProvider(provider)
+            .buildAndRegisterGlobal();
+    try {
+      var id = store.submit(new Request("traced", 1, "traces", 1, null, 0L)).jobId();
+      var registry = new TaskRegistry().register("traced", Integer.class, (n, c) -> {});
+      try (var worker = new Worker(store, registry, "traces")) {
+        worker.execute(store.start(store.read("traces", "owner"), 5000, 5000));
+      }
+      var all = exporter.getFinishedSpanItems();
+      assertEquals(2, all.stream().filter(s -> s.getName().startsWith("taskflow.redis.")).count());
+      assertTrue(all.stream().allMatch(s -> s.getTraceId().equals(all.getFirst().getTraceId())));
+      var spans = all.stream().filter(s -> !s.getName().startsWith("taskflow.redis.")).toList();
+      assertEquals(2, spans.size());
+      assertEquals("taskflow.submit", spans.getFirst().getName());
+      assertEquals("taskflow.execute", spans.getLast().getName());
+      assertEquals(spans.getFirst().getSpanId(), spans.getLast().getParentSpanId());
+      assertEquals(store.status(id).traceId(), spans.getLast().getTraceId());
+    } finally {
+      sdk.close();
+      io.opentelemetry.api.GlobalOpenTelemetry.resetForTest();
+    }
+  }
+
+  @Test
   void dedupeAndReconciliation() throws Exception {
     var r = new Request("send", "text", "emails", 3, "key", 0L);
     var ids = java.util.concurrent.ConcurrentHashMap.<String>newKeySet();

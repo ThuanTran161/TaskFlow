@@ -147,6 +147,13 @@ if op=='submit' then
    end
  end
  if call('EXISTS',job)==1 then return id end
+ -- Deduplicated retries above do not consume another slot. XLEN includes pending work.
+ local capacity=tonumber(ARGV[18]) or 0
+ if capacity>0 then
+   local count=call('ZCARD',delayed)
+   for _,lane in pairs(lanes) do count=count+call('XLEN',lane) end
+   if count>=capacity then return 'FULL' end
+ end
  -- Keep headroom for in-flight outcomes on the dedicated queue instance.
  local memory=call('INFO','memory')
  local used=tonumber(string.match(memory,'used_memory:(%d+)'))
@@ -156,6 +163,7 @@ if op=='submit' then
  end
  call('HSET',job,'jobId',id,'queue',q,'taskType',ARGV[5],'payload',ARGV[6],'maxAttempts',ARGV[7],
    'effectKey',ARGV[14],'priority',ARGV[13],'createdAt',now,'traceId',ARGV[8],'attempt',0,'executionVersion',0)
+ if ARGV[19] and ARGV[19]~='' then call('HSET',job,'traceparent',ARGV[19]) end
  if ARGV[12]~='' then call('HSET',job,'originalJobId',ARGV[12]) end
  if mapping~='' then
    call('HSET',mapping,'job',id,'fingerprint',ARGV[10])
@@ -230,7 +238,7 @@ if op=='start' then
  local deadline=now+timeout
  call('HSET',job,'status','RUNNING','generation',active,'startedAt',now,'workerId',owner,'deadline',deadline,
    'leaseExpiresAt',math.min(deadline,now+tonumber(ARGV[7])))
- return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version,now-tonumber(get('queuedAt')),tonumber(get('recoveryCount') or '0'),get('effectKey') or id,timeout})
+   return cjson.encode({get('taskType'),get('payload'),attempt,get('traceId'),version,now-tonumber(get('queuedAt')),tonumber(get('recoveryCount') or '0'),get('effectKey') or id,timeout,get('traceparent') or ''})
  end
 end
 if not exhausted and get('generation')~=active then return nil end

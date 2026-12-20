@@ -2,6 +2,7 @@ package io.github.thuantran161.taskflow.worker;
 
 import io.github.thuantran161.taskflow.core.*;
 import io.github.thuantran161.taskflow.core.Jobs.*;
+import io.github.thuantran161.taskflow.redis.JobTracing;
 import io.github.thuantran161.taskflow.redis.RedisStore;
 import io.lettuce.core.RedisException;
 import java.util.concurrent.*;
@@ -44,13 +45,25 @@ public final class Worker implements AutoCloseable {
   private final TaskRegistry tasks;
   private final String queue;
   private final Options options;
-  private final Semaphore slots;
+  private final Admission slots;
   private final ExecutorService executor;
-  private final ScheduledThreadPoolExecutor timer =
-      new ScheduledThreadPoolExecutor(2, Thread.ofPlatform().daemon().factory());
+
+  private static ScheduledThreadPoolExecutor timer(String name, int size) {
+    var timer =
+        new ScheduledThreadPoolExecutor(
+            size, Thread.ofPlatform().name("taskflow-" + name + "-", 0).daemon().factory());
+    timer.setRemoveOnCancelPolicy(true);
+    return timer;
+  }
+
+  private final ScheduledThreadPoolExecutor deadlines = timer("deadline", 1);
+  private final ScheduledThreadPoolExecutor maintenance = timer("heartbeat", 1);
+  private final ScheduledThreadPoolExecutor renewals;
+  private final boolean adaptive;
   private final AtomicBoolean stopping = new AtomicBoolean();
   private volatile boolean forced;
   private volatile Thread poller;
+  private final CountDownLatch pollingStopped = new CountDownLatch(1);
 
   public Worker(RedisStore store, TaskRegistry tasks, String queue) {
     this(store, tasks, queue, Options.configured());
@@ -61,22 +74,34 @@ public final class Worker implements AutoCloseable {
     this.tasks = tasks;
     this.queue = Jobs.name(queue);
     this.options = options;
-    slots = new Semaphore(options.capacity);
+    slots = new Admission(options.capacity);
+    store.telemetry.capacity.set(options.capacity);
+    adaptive =
+        switch (System.getenv().getOrDefault("TASKFLOW_ADAPTIVE", "false")) {
+          case "true" -> true;
+          case "false" -> false;
+          default -> throw new IllegalArgumentException("Invalid TASKFLOW_ADAPTIVE");
+        };
+    renewals = timer("renew", Math.min(16, options.capacity));
     executor =
         options.virtual
             ? Executors.newVirtualThreadPerTaskExecutor()
             : Executors.newFixedThreadPool(
                 options.capacity, Thread.ofPlatform().daemon().factory());
-    timer.setRemoveOnCancelPolicy(true);
     store.ensureGroup(queue);
   }
 
   public void execute(Lease lease) {
+    JobTracing.consume(lease, () -> handle(lease));
+  }
+
+  private void handle(Lease lease) {
     String outcome = "SUCCEEDED", error = "";
     long delay = 0;
     try {
       tasks.invoke(lease, RedisStore.JSON::readValue);
     } catch (InterruptedException stop) {
+      JobTracing.result("INTERRUPTED");
       Thread.currentThread().interrupt();
       return;
     } catch (PermanentFailure bad) {
@@ -93,23 +118,25 @@ public final class Worker implements AutoCloseable {
       delay = retry.delay(lease.context().attempt(), Math.random());
     }
     if (!forced && !Thread.currentThread().isInterrupted())
-      store.finish(lease, outcome, error, delay);
+      JobTracing.result(store.finish(lease, outcome, error, delay) ? outcome : "STALE");
+    else JobTracing.result("INTERRUPTED");
   }
 
   private void dispatch(Delivery delivery) {
     try {
       if (forced) return;
       var l = store.start(delivery, options.lease, options.timeout);
-      if (l == null) return;
+      if (l == null || forced) return;
       var thread = Thread.currentThread();
       var live = new AtomicBoolean(true);
       var deadline =
-          timer.schedule(
+          deadlines.schedule(
               () -> {
                 synchronized (live) {
                   if (live.get()) {
-                    store.telemetry.count("execution_timeouts");
                     thread.interrupt();
+                    slots.congested();
+                    store.telemetry.count("execution_timeouts");
                   }
                 }
               },
@@ -117,17 +144,26 @@ public final class Worker implements AutoCloseable {
               TimeUnit.MILLISECONDS);
       long period = options.lease / 3;
       var renewal =
-          timer.scheduleWithFixedDelay(
+          renewals.scheduleWithFixedDelay(
               () -> {
                 if (forced || !live.get()) return;
+                long before = System.nanoTime();
                 try {
                   if (!store.renew(l, options.lease)) {
                     synchronized (live) {
-                      if (live.get()) thread.interrupt();
+                      if (live.get()) {
+                        thread.interrupt();
+                        slots.congested();
+                      }
                     }
                   }
                 } catch (RedisException unavailable) {
+                  slots.congested();
                   LOG.warn("Lease renewal unavailable for {}", l.context().jobId());
+                } finally {
+                  long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+                  if (elapsed >= period) slots.congested();
+                  store.telemetry.duration("lease_renew", elapsed);
                 }
               },
               period,
@@ -136,7 +172,7 @@ public final class Worker implements AutoCloseable {
       long start = System.nanoTime();
       store.telemetry.active.incrementAndGet();
       try {
-        execute(l);
+        if (!forced && !thread.isInterrupted()) execute(l);
       } finally {
         store.telemetry.active.decrementAndGet();
         store.telemetry.duration(
@@ -159,9 +195,31 @@ public final class Worker implements AutoCloseable {
     synchronized (this) {
       if (stopping.get()) return;
       if (poller != null) throw new IllegalStateException("Worker already started");
+      startMaintenance();
       poller = Thread.currentThread();
     }
-    timer.scheduleWithFixedDelay(
+    try {
+      poll();
+    } finally {
+      pollingStopped.countDown();
+    }
+  }
+
+  private void startMaintenance() {
+    if (adaptive) {
+      var cpu =
+          (com.sun.management.OperatingSystemMXBean)
+              java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+      maintenance.scheduleWithFixedDelay(
+          () -> {
+            slots.sample(cpu.getCpuLoad(), store.telemetry.active.get());
+            store.telemetry.capacity.set(slots.limit());
+          },
+          1,
+          1,
+          TimeUnit.SECONDS);
+    }
+    maintenance.scheduleWithFixedDelay(
         () -> {
           try {
             store.heartbeat(queue, owner, store.telemetry.active.get());
@@ -173,6 +231,9 @@ public final class Worker implements AutoCloseable {
         0,
         5,
         TimeUnit.SECONDS);
+  }
+
+  private void poll() {
     long nextClaim = System.nanoTime();
     long backoff = 100;
     while (!stopping.get()) {
@@ -180,10 +241,7 @@ public final class Worker implements AutoCloseable {
       try {
         reserved = slots.tryAcquire(100, TimeUnit.MILLISECONDS);
         if (!reserved || stopping.get()) continue;
-        if (store.paused(queue)) {
-          Thread.sleep(100);
-          continue;
-        }
+        // Both poll and claim enforce pause and rate atomically in Lua.
         Delivery recovered = null;
         if (System.nanoTime() - nextClaim >= 0) {
           recovered = store.reclaim(queue, owner, options.lease);
@@ -208,6 +266,7 @@ public final class Worker implements AutoCloseable {
         if (!stopping.get()) throw e;
       } catch (RedisException e) {
         if (stopping.get()) break;
+        slots.congested();
         LOG.warn("Worker read interrupted: {}", e.getClass().getSimpleName());
         try {
           Thread.sleep(backoff);
@@ -228,19 +287,24 @@ public final class Worker implements AutoCloseable {
   @Override
   public synchronized void close() {
     if (!stopping.compareAndSet(false, true)) return;
+    if (poller != null && poller != Thread.currentThread()) poller.interrupt();
     executor.shutdown();
     try {
       if (!executor.awaitTermination(options.grace, TimeUnit.MILLISECONDS)) {
         forced = true;
         executor.shutdownNow();
       }
-      if (poller != null && poller != Thread.currentThread()) poller.join(3500);
+      // The caller's thread may continue after run(), including a try-with-resources close.
+      if (poller != null && poller != Thread.currentThread())
+        pollingStopped.await(3500, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } finally {
       forced = true;
       executor.shutdownNow();
-      timer.shutdownNow();
+      deadlines.shutdownNow();
+      renewals.shutdownNow();
+      maintenance.shutdownNow();
     }
   }
 }

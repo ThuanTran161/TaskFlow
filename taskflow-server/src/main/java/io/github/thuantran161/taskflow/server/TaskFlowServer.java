@@ -99,6 +99,13 @@ class JobsController {
     return Map.of("error", "idempotency_conflict");
   }
 
+  @ExceptionHandler(QueueFull.class)
+  ResponseEntity<Map<String, String>> full() {
+    return ResponseEntity.status(429)
+        .header("Retry-After", "1")
+        .body(Map.of("error", "queue_full"));
+  }
+
   @ExceptionHandler(NoSuchElementException.class)
   @ResponseStatus(HttpStatus.NOT_FOUND)
   Map<String, String> missing() {

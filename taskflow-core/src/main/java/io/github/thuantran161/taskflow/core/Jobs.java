@@ -106,7 +106,16 @@ public final class Jobs {
     }
   }
 
-  public record Lease(Delivery delivery, String type, String payload, Context context) {}
+  public record Lease(
+      Delivery delivery, String type, String payload, Context context, String traceParent) {
+    public Lease(Delivery delivery, String type, String payload, Context context) {
+      this(delivery, type, payload, context, "");
+    }
+  }
+
+  public static final class QueueFull extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+  }
 
   public interface Client {
     Submission submit(Request request);

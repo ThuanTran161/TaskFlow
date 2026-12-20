@@ -23,6 +23,7 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   private final String region;
   private final String timeouts;
   private final String prefix;
+  private final int capacity;
   private final String dlq = System.getenv().getOrDefault("TASKFLOW_DLQ", "true");
   private final String successTtl = ttl("SUCCESS", 86400000L);
   private final String failureTtl = ttl("FAILURE", 604800000L);
@@ -64,6 +65,19 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public RedisStore(String uri, String namespace, boolean cluster, String region, String timeouts) {
+    this(
+        uri,
+        namespace,
+        cluster,
+        region,
+        timeouts,
+        Integer.parseInt(System.getenv().getOrDefault("TASKFLOW_MAX_OUTSTANDING", "0")));
+  }
+
+  public RedisStore(
+      String uri, String namespace, boolean cluster, String region, String timeouts, int capacity) {
+    if (capacity < 0) throw new IllegalArgumentException("Invalid outstanding job limit");
+    this.capacity = capacity;
     Jobs.name(namespace);
     prefix = cluster ? "{" + namespace + "}:" : namespace + ":";
     this.region = region.isEmpty() ? "" : Jobs.name(region);
@@ -150,6 +164,10 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
 
   // Order matches the declared KEYS table in jobs.lua. Never route a script without keys.
   private String run(String... args) {
+    return JobTracing.storage(args[1], () -> executeScript(args));
+  }
+
+  private String executeScript(String[] args) {
     String op = args[1], q = Jobs.name(args[2]), id = args[3];
     String stream = prefix + "stream:" + q, job = prefix + "jobs:" + id;
     String mapping = op.equals("submit") ? args[8] : null;
@@ -248,6 +266,11 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
 
   private Submission submit(
       Request r, String original, String schedule, long expected, long instant) {
+    return JobTracing.produce(() -> enqueue(r, original, schedule, expected, instant));
+  }
+
+  private Submission enqueue(
+      Request r, String original, String schedule, long expected, long instant) {
     String payload = encode(JSON.convertValue(r.payload(), Object.class));
     if (payload.getBytes(StandardCharsets.UTF_8).length > 65536)
       throw new IllegalArgumentException("Oversize payload");
@@ -278,7 +301,7 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
             r.taskType(),
             payload,
             r.maxAttempts().toString(),
-            Jobs.id(),
+            JobTracing.traceId(),
             dedupe,
             fingerprint,
             "" + r.delayMs(),
@@ -287,7 +310,13 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
             original.isEmpty() ? id : status(original).effectKey(),
             schedule,
             "" + expected,
-            "" + instant);
+            "" + instant,
+            "" + capacity,
+            JobTracing.parent());
+    if ("FULL".equals(result)) {
+      telemetry.count("admission_rejected");
+      throw new QueueFull();
+    }
     if (result == null) {
       if (schedule.isEmpty()) throw new IllegalStateException("Missing submission result");
       return null;
@@ -420,7 +449,8 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
               a.get(3).asText(),
               a.get(4).asLong(),
               a.get(7).asText(),
-              a.get(8).asLong()));
+              a.get(8).asLong()),
+          a.path(9).asText(""));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -528,10 +558,27 @@ public final class RedisStore implements Client, ExecutionStore, AutoCloseable {
   }
 
   public List<Map<String, String>> workers() {
-    return db.zrevrange(prefix + "workers", 0, 999).stream()
-        .map(w -> db.hgetall(prefix + "workers:" + w))
-        .filter(m -> !m.isEmpty())
-        .toList();
+    var ids = db.zrevrange(prefix + "workers", 0, 999);
+    var result = new ArrayList<Map<String, String>>();
+    // Keep script work bounded and explicitly declare every hash for cluster routing.
+    for (int i = 0; i < ids.size(); i += 64) {
+      var keys =
+          ids.subList(i, Math.min(ids.size(), i + 64)).stream()
+              .map(worker -> prefix + "workers:" + Jobs.name(worker))
+              .toArray(String[]::new);
+      List<List<String>> rows =
+          db.eval(
+              "local r={} for i,k in ipairs(KEYS) do r[i]=redis.call('HGETALL',k) end return r",
+              ScriptOutputType.MULTI,
+              keys);
+      for (var row : rows) {
+        if (row.isEmpty()) continue;
+        var record = new HashMap<String, String>();
+        for (int j = 0; j < row.size(); j += 2) record.put(row.get(j), row.get(j + 1));
+        result.add(record);
+      }
+    }
+    return List.copyOf(result);
   }
 
   public List<JsonNode> history(String id) {

@@ -18,6 +18,11 @@
 
   <dependencies>
     <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-testing</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>io.github.thuantran161.taskflow</groupId>
       <artifactId>taskflow-core</artifactId>
       <scope>test</scope>
