@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <title>TaskFlow • Operations</title>
+        <link rel="stylesheet" href="console.css" />
+        <script src="console.js" defer></script>
+    </head>
+    <body>
+        <header>
+            <div class="wrap">
+                <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+                    <path stroke="#59d6c0" stroke-width="4" d="M1 7h29M1 16h20M1 25h12" />
+                </svg>
+                <strong>TaskFlow</strong><span>Operations</span>
+                <button id="disconnect" hidden>Disconnect</button>
+            </div>
+        </header>
+        <main class="wrap">
+            <div class="title">
+                <h1>Queue overview</h1>
+                <output id="status">Connecting…</output>
+            </div>
+            <form id="auth" hidden>
+                <label for="token">Access token</label
+                ><input
+                    id="token"
+                    type="password"
+                    autocomplete="off"
+                    required
+                    placeholder="Bearer token with ops.read"
+                /><button>Connect</button>
+            </form>
+            <div class="meta">
+                Queue <b id="queue">—</b> <span id="stamp">Waiting for a snapshot</span>
+            </div>
+            <section class="totals" aria-label="Queue counters">
+                <div>Ready<strong id="ready">—</strong></div>
+                <div>Pending ACK<strong id="pending">—</strong></div>
+                <div>Scheduled<strong id="scheduled">—</strong></div>
+                <div>Retry wait<strong id="retry">—</strong></div>
+                <div>Dead letters<strong id="dead">—</strong></div>
+            </section>
+            <section class="panel">
+                <div class="row">
+                    <h2>Queue depth</h2>
+                    <span><i></i>Ready <i class="teal"></i>Pending ACK</span>
+                </div>
+                <svg
+                    id="chart"
+                    viewBox="0 0 920 170"
+                    role="img"
+                    aria-label="Last two minutes of queue depth"
+                ></svg>
+                <div class="row"><span>Last 2 minutes</span><span>Now</span></div>
+            </section>
+            <section class="panel">
+                <div class="row">
+                    <h2>Worker heartbeats</h2>
+                    <span id="count"></span>
+                </div>
+                <div class="table">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Worker ID</th>
+                                <th>Active jobs</th>
+                                <th>Region</th>
+                                <th>Last heartbeat</th>
+                            </tr>
+                        </thead>
+                        <tbody id="workers"></tbody>
+                    </table>
+                </div>
+            </section>
+            <section class="panel">
+                <h2>Track a job</h2>
+                <form id="track">
+                    <input
+                        id="id"
+                        aria-label="Job ID"
+                        placeholder="Job ID · requires jobs.read"
+                        pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}"
+                        required
+                    /><button>Watch status</button>
+                </form>
+                <output id="job"></output>
+            </section>
+        </main>
+    </body>
+</html>
