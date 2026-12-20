@@ -1,0 +1,3 @@
+mode,workers,workload,jobs,wall_ms,jobs_per_sec,p50_ms,p95_ms,p99_ms,avg_queue_ms,avg_run_ms,retries,failed,worker_cpu_ms,worker_heap_bytes,threads,redis_cpu_ms,redis_memory_bytes
+platform,4,io,100000,229792.64,435.17,80502,157081,163768,80978.51,22.28,0,0,134343.75,70064800,92,74083.81,121299368
+virtual,4,io,100000,235488.09,424.65,82888,161236,167990,83472.61,22.86,0,0,129781.25,72311280,76,74564.08,240771552

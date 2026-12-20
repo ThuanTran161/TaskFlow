@@ -17,6 +17,8 @@ public final class Benchmark {
 
   private static volatile long sink;
   private static final int N = Integer.getInteger("jobs", 160);
+  private static final int PRODUCERS = Integer.getInteger("producers", 1);
+  private static final boolean STRESS = Boolean.getBoolean("stress");
   private static final String URI = System.getenv("TASKFLOW_REDIS_URI");
   private static final com.sun.management.OperatingSystemMXBean OS =
       (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
@@ -137,15 +139,36 @@ public final class Benchmark {
     long startCpu = profile(pool)[0];
     double redisStart = redisCpu(db);
     long start = System.nanoTime();
-    for (int i = 0; i < n; i++)
-      ids.add(store.submit(new Request(kind, i, "bench", 1, null, 0L)).jobId());
+    if (PRODUCERS == 1) {
+      for (int i = 0; i < n; i++)
+        ids.add(store.submit(new Request(kind, i, "bench", 1, null, 0L)).jobId());
+    } else {
+      try (var producers = Executors.newVirtualThreadPerTaskExecutor()) {
+        var batches = new ArrayList<Future<List<String>>>();
+        for (int index = 0; index < PRODUCERS; index++) {
+          int offset = index;
+          batches.add(
+              producers.submit(
+                  () -> {
+                    var batch = new ArrayList<String>();
+                    for (int i = offset; i < n; i += PRODUCERS)
+                      batch.add(store.submit(new Request(kind, i, "bench", 1, null, 0L)).jobId());
+                    return batch;
+                  }));
+        }
+        for (var batch : batches) ids.addAll(batch.get());
+      }
+    }
+    if (ids.size() != n || new HashSet<>(ids).size() != n)
+      throw new IOException("Submission count mismatch");
     var durations = new long[n];
     int count = 0, failed = 0, retries = 0;
     long queued = 0, execution = 0;
     for (var id : ids) {
       Status job;
       while ((job = store.status(id)).completedAt() == null) {
-        if (System.nanoTime() - start > 90000000000L) throw new IOException("Timed out");
+        if (System.nanoTime() - start > TimeUnit.SECONDS.toNanos(STRESS ? 900 : 90))
+          throw new IOException("Timed out");
         Thread.sleep(2);
       }
       if (job.status() != State.SUCCEEDED) failed++;
@@ -190,7 +213,7 @@ public final class Benchmark {
       child(args[0], Boolean.parseBoolean(args[1]));
       return;
     }
-    if (URI == null || args.length != 1 || N < 1)
+    if (URI == null || args.length != 1 || N < 1 || N > 100000 || PRODUCERS < 1 || PRODUCERS > 64)
       throw new IllegalArgumentException("Set TASKFLOW_REDIS_URI and pass output path");
     var client = RedisClient.create(URI);
     try (var db = client.connect();
@@ -200,10 +223,10 @@ public final class Benchmark {
         String ns = Jobs.id();
         var pool = new ArrayList<Child>();
         try (var store = new RedisStore(URI, ns)) {
-          for (int size : new int[] {1, 2, 4, 8}) {
+          for (int size : STRESS ? new int[] {4} : new int[] {1, 2, 4, 8}) {
             while (pool.size() < size) pool.add(Child.start(ns, virtual));
             profile(pool);
-            for (String kind : List.of("noop", "io", "cpu")) {
+            for (String kind : STRESS ? List.of("io") : List.of("noop", "io", "cpu")) {
               String mode = virtual ? "virtual" : "platform";
               run(store, pool, db.sync(), kind, 32, mode, null);
               run(store, pool, db.sync(), kind, N, mode, out);
